@@ -360,7 +360,7 @@ def main(argv=None):
     global _usage_json
     given = sys.argv[1:] if argv is None else list(argv)
     _usage_json = "--json" in given[:given.index("--")] if "--" in given else "--json" in given
-    args = build_parser().parse_args(argv)
+    args = build_parser().parse_args(given)  # `given` is a list: argv may be a one-shot iterator
     args.json = getattr(args, "json", False)
     args.config = getattr(args, "config", None)
     out = Out(args.json)

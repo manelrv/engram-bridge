@@ -1,9 +1,11 @@
+import io
 import json
 import os
 import stat
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 
-from engram_bridge import __version__
+from engram_bridge import __version__, cli
 from tests.support import Base, status_out
 
 
@@ -81,6 +83,13 @@ class TargetCmds(Base):
                             "--token-secret-tool", "novalue")
         self.assertEqual(rc, 2)
         self.assertEqual(self.load(), before)
+
+    def test_main_accepts_a_one_shot_argv_iterator(self):
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with redirect_stdout(out_buf), redirect_stderr(err_buf):
+            rc = cli.main(iter(["version", "--json"]))
+        self.assertEqual((rc, err_buf.getvalue()), (0, ""))
+        self.assertEqual(json.loads(out_buf.getvalue())["contract"], 1)
 
     def test_add_configures_the_target_store_cloud_without_token(self):
         self.assertEqual(self.add("alpha", "tA", "--token-env", "ENGRAM_BRIDGE_TOKEN_A")[0], 0)
