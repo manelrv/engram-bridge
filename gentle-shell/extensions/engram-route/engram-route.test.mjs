@@ -1,0 +1,322 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import extension, { settled } from "./index.js";
+
+// Fake engine: logs argv as one JSON line, replies from the spec file keyed by first argv word.
+const FAKE = `#!/usr/bin/env node
+const fs = require("node:fs");
+const argv = process.argv.slice(2);
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(argv) + "\\n");
+const spec = JSON.parse(fs.readFileSync(process.env.FAKE_SPEC, "utf8"));
+const r = spec[argv[0]] ?? { code: 2, stdout: "" };
+if (r.sleep) setTimeout(() => {}, r.sleep * 1000);
+else {
+  process.stdout.write(typeof r.stdout === "string" ? r.stdout : JSON.stringify(r.stdout));
+  process.stderr.write("SECRET-STDERR-TOKEN-abc123\\n");
+  process.exit(r.code ?? 0);
+}
+`;
+
+const LIST = { contract: 1, targets: [
+  { name: "personal", server: "https://x", projects: ["alpha", "beta"] },
+  { name: "client-b", server: "https://y", projects: [] },
+] };
+const STATUS = { contract: 1, targets: [{ name: "personal", projects: [
+  { name: "alpha", last_run: { time: "2026-12-02T10:29:10+01:00", ok: true, imported: 0, updated: 1, skipped: 11, pending_remirror: false, error: null } },
+  { name: "beta", last_run: null },
+] }] };
+const DOCTOR_OK = { contract: 1, ok: true, checks: [{ id: "engram.version", target: null, status: "ok", message: "fine" }] };
+
+function env(spec) {
+  const dir = mkdtempSync(join(tmpdir(), "engram-route-"));
+  const bin = join(dir, "engram-bridge");
+  writeFileSync(bin, FAKE.replace('#!/usr/bin/env node', `#!${process.execPath}`));
+  chmodSync(bin, 0o755);
+  const specFile = join(dir, "spec.json");
+  const log = join(dir, "log");
+  writeFileSync(specFile, JSON.stringify({ list: { stdout: LIST }, status: { stdout: STATUS }, doctor: { stdout: DOCTOR_OK }, ...spec }));
+  writeFileSync(log, "");
+  const saved = { ...process.env };
+  process.env.ENGRAM_BRIDGE_BIN = bin;
+  process.env.FAKE_SPEC = specFile;
+  process.env.FAKE_LOG = log;
+  return {
+    dir,
+    calls: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)),
+    done() {
+      for (const k of ["ENGRAM_BRIDGE_BIN", "FAKE_SPEC", "FAKE_LOG"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+      rmSync(dir, { recursive: true });
+    },
+  };
+}
+
+function load() {
+  const commands = {}; const handlers = {};
+  extension({ registerCommand: (n, o) => { commands[n] = o; }, on: (e, h) => { handlers[e] = h; } });
+  const notes = [];
+  const ctx = (cwd = "/home/u/work/alpha") => ({ cwd, ui: { notify: (m, l) => notes.push({ m, l }) } });
+  return { cmd: commands["engram-route"], handlers, notes, ctx };
+}
+
+test("registers /engram-route and a session_start handler", () => {
+  const { cmd, handlers } = load();
+  assert.ok(cmd.description);
+  assert.equal(typeof cmd.handler, "function");
+  assert.equal(typeof cmd.getArgumentCompletions, "function");
+  assert.equal(typeof handlers.session_start, "function");
+});
+
+test("no args: status+list argv, table with current project, target and last run", async () => {
+  const e = env({});
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx());
+    assert.deepEqual(e.calls().map((c) => c.join(" ")).sort(), ["list --json", "status --json"]);
+    assert.equal(notes.length, 1);
+    const m = notes[0].m;
+    assert.match(m, /project: alpha → personal/);
+    assert.match(m, /personal/);
+    assert.match(m, /2026-12-02T10:29/);
+    assert.match(m, /beta.*never/);
+    assert.equal(notes[0].l, "info");
+  } finally { e.done(); }
+});
+
+test("no args: unrouted project shows 'source only'; --project overrides cwd basename", async () => {
+  const e = env({});
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx("/x/gamma"));
+    assert.match(notes[0].m, /project: gamma → source only/);
+    await cmd.handler("--project beta", ctx("/x/gamma"));
+    assert.match(notes[1].m, /project: beta → personal/);
+  } finally { e.done(); }
+});
+
+test("add <target>: argv with current project", async () => {
+  const e = env({ add: { stdout: { contract: 1, ok: true } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add client-b", ctx("/x/gamma"));
+    assert.deepEqual(e.calls(), [["add", "gamma", "--target", "client-b", "--json"]]);
+    assert.match(notes[0].m, /gamma.*client-b/);
+    assert.equal(notes[0].l, "info");
+  } finally { e.done(); }
+});
+
+test("add: missing target -> usage error, engine not called", async () => {
+  const e = env({});
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add", ctx());
+    assert.deepEqual(e.calls(), []);
+    assert.equal(notes[0].l, "error");
+    assert.match(notes[0].m, /Usage/);
+  } finally { e.done(); }
+});
+
+test("remove: argv, and --project override", async () => {
+  const e = env({ remove: { stdout: { contract: 1, ok: true } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("remove", ctx("/x/alpha"));
+    await cmd.handler("remove --project beta", ctx("/x/alpha"));
+    assert.deepEqual(e.calls(), [["remove", "alpha", "--json"], ["remove", "beta", "--json"]]);
+    assert.equal(notes.length, 2);
+  } finally { e.done(); }
+});
+
+test("sync: current project, and --all", async () => {
+  const run = { stdout: { contract: 1, ok: true, results: [{ target: "personal", project: "alpha", ok: true, imported: 1, updated: 0, skipped: 2, remirrored: false, pending_remirror: false, error: null }] } };
+  const e = env({ run });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("sync", ctx("/x/alpha"));
+    await cmd.handler("sync --all", ctx("/x/alpha"));
+    assert.deepEqual(e.calls(), [["run", "--project", "alpha", "--json"], ["run", "--json"]]);
+    assert.match(notes[0].m, /alpha.*ok/);
+    assert.equal(notes[0].l, "info");
+  } finally { e.done(); }
+});
+
+test("sync exit 1: lists failed projects with JSON error, level error", async () => {
+  const run = { code: 1, stdout: { contract: 1, ok: false, results: [{ target: "personal", project: "alpha", ok: false, imported: 0, updated: 0, skipped: 0, remirrored: false, pending_remirror: true, error: "engram sync exited 1: boom" }] } };
+  const e = env({ run });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("sync", ctx("/x/alpha"));
+    assert.equal(notes[0].l, "error");
+    assert.match(notes[0].m, /alpha/);
+    assert.match(notes[0].m, /engram sync exited 1: boom/);
+    assert.match(notes[0].m, /pending/);
+  } finally { e.done(); }
+});
+
+test("exit codes 2 and 3 map to distinct messages; stderr never shown", async () => {
+  const e = env({
+    add: { code: 3, stdout: { contract: 1, ok: false, error: "project already belongs to target personal" } },
+    remove: { code: 2, stdout: "" },
+  });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add client-b", ctx("/x/gamma"));
+    assert.equal(notes[0].l, "error");
+    assert.match(notes[0].m, /refus/i);
+    assert.match(notes[0].m, /project already belongs to target personal/);
+    await cmd.handler("remove", ctx("/x/gamma"));
+    assert.equal(notes[1].l, "error");
+    assert.match(notes[1].m, /usage or configuration/i);
+    for (const n of notes) assert.doesNotMatch(n.m, /SECRET-STDERR/);
+  } finally { e.done(); }
+});
+
+test("engine missing: command notifies 'engram-bridge not installed'", async () => {
+  const saved = process.env.ENGRAM_BRIDGE_BIN;
+  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx());
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].l, "error");
+    assert.match(notes[0].m, /engram-bridge not installed/);
+  } finally { if (saved === undefined) delete process.env.ENGRAM_BRIDGE_BIN; else process.env.ENGRAM_BRIDGE_BIN = saved; }
+});
+
+test("unknown subcommand -> usage, no engine call", async () => {
+  const e = env({});
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("frobnicate", ctx());
+    assert.deepEqual(e.calls(), []);
+    assert.match(notes[0].m, /Usage/);
+  } finally { e.done(); }
+});
+
+test("weird project names: never reach the engine, no shell side effects", async () => {
+  const e = env({ add: { stdout: { contract: 1, ok: true } }, remove: { stdout: { contract: 1, ok: true } } });
+  const marker = join(e.dir, "pwned");
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler(`add personal --project x;touch${"$"}{IFS}${marker}`, ctx());
+    await cmd.handler("remove --project --target", ctx());
+    await cmd.handler("remove", ctx("/x/my proj;touch pwned"));
+    await cmd.handler("remove", ctx("/x/$(touch pwned)"));
+    assert.deepEqual(e.calls(), []);
+    assert.equal(existsSync(marker), false);
+    assert.equal(notes.length, 4);
+    for (const n of notes) assert.equal(n.l, "error");
+  } finally { e.done(); }
+});
+
+test("weird target names rejected before spawning", async () => {
+  const e = env({});
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add ;reboot", ctx());
+    await cmd.handler("add -x", ctx());
+    assert.deepEqual(e.calls(), []);
+    assert.equal(notes.length, 2);
+  } finally { e.done(); }
+});
+
+test("completions: subcommands, then targets from list --json", async () => {
+  const e = env({});
+  try {
+    const { cmd } = load();
+    assert.deepEqual((await cmd.getArgumentCompletions("")).map((i) => i.value), ["add", "remove", "sync"]);
+    assert.deepEqual((await cmd.getArgumentCompletions("s")).map((i) => i.value), ["sync"]);
+    assert.deepEqual((await cmd.getArgumentCompletions("add ")).map((i) => i.value), ["add personal", "add client-b"]);
+    assert.deepEqual((await cmd.getArgumentCompletions("add cl")).map((i) => i.value), ["add client-b"]);
+    assert.equal(await cmd.getArgumentCompletions("add zzz"), null);
+    assert.equal(await cmd.getArgumentCompletions("remove "), null);
+    assert.ok(e.calls().every((c) => c.join(" ") === "list --json"));
+  } finally { e.done(); }
+});
+
+test("completions: engine missing -> null, no throw", async () => {
+  const saved = process.env.ENGRAM_BRIDGE_BIN;
+  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
+  try {
+    const { cmd } = load();
+    assert.equal(await cmd.getArgumentCompletions("add "), null);
+  } finally { if (saved === undefined) delete process.env.ENGRAM_BRIDGE_BIN; else process.env.ENGRAM_BRIDGE_BIN = saved; }
+});
+
+async function startup(spec, expectCalls) {
+  const e = env(spec);
+  try {
+    const { handlers, notes, ctx } = load();
+    await handlers.session_start({ reason: "startup" }, ctx());
+    await settled();
+    return { notes, calls: e.calls() };
+  } finally { e.done(); }
+}
+
+test("session_start: all ok -> silent; runs status and doctor with --json", async () => {
+  const { notes, calls } = await startup({});
+  assert.deepEqual(notes, []);
+  assert.deepEqual(calls.map((c) => c.join(" ")).sort(), ["doctor --json", "status --json"]);
+});
+
+test("session_start: failed last run -> one actionable notice", async () => {
+  const bad = { contract: 1, targets: [{ name: "personal", projects: [
+    { name: "alpha", last_run: { time: "t", ok: false, imported: 0, updated: 0, skipped: 0, pending_remirror: false, error: "token expired" } },
+  ] }] };
+  const { notes } = await startup({ status: { code: 0, stdout: bad } });
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].l, "warning");
+  assert.match(notes[0].m, /alpha/);
+  assert.match(notes[0].m, /engram-bridge doctor/);
+  assert.match(notes[0].m, /\/engram-route sync/);
+});
+
+test("session_start: pending_remirror -> notice", async () => {
+  const bad = { contract: 1, targets: [{ name: "p", projects: [
+    { name: "alpha", last_run: { time: "t", ok: true, imported: 0, updated: 0, skipped: 0, pending_remirror: true, error: null } },
+  ] }] };
+  const { notes } = await startup({ status: { stdout: bad } });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].m, /alpha/);
+});
+
+test("session_start: doctor fail -> one combined notice naming the check", async () => {
+  const doc = { contract: 1, ok: false, checks: [
+    { id: "target.token", target: "personal", status: "fail", message: "token source keychain:x not found" },
+    { id: "schedule.installed", target: null, status: "warn", message: "no schedule" },
+  ] };
+  const { notes } = await startup({ doctor: { code: 1, stdout: doc } });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].m, /target\.token/);
+  assert.match(notes[0].m, /personal/);
+  assert.doesNotMatch(notes[0].m, /schedule/);
+});
+
+test("session_start: engine missing, bad JSON or timeout -> silent, never throws", async () => {
+  const saved = process.env.ENGRAM_BRIDGE_BIN;
+  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
+  try {
+    const { handlers, notes, ctx } = load();
+    await handlers.session_start({ reason: "startup" }, ctx());
+    await settled();
+    assert.deepEqual(notes, []);
+  } finally { if (saved === undefined) delete process.env.ENGRAM_BRIDGE_BIN; else process.env.ENGRAM_BRIDGE_BIN = saved; }
+  const { notes } = await startup({ status: { code: 0, stdout: "not json" }, doctor: { code: 2, stdout: "" } });
+  assert.deepEqual(notes, []);
+});
+
+test("session_start: handler returns without waiting for the engine (non-blocking)", async () => {
+  const e = env({ status: { sleep: 2 }, doctor: { sleep: 2 } });
+  process.env.ENGRAM_ROUTE_STARTUP_TIMEOUT_MS = "300";
+  try {
+    const { handlers, notes, ctx } = load();
+    const t0 = Date.now();
+    await handlers.session_start({ reason: "startup" }, ctx());
+    assert.ok(Date.now() - t0 < 200, "handler must not wait");
+    await settled();
+    assert.ok(Date.now() - t0 < 1800, "timeout kills the engine");
+    assert.deepEqual(notes, []);
+  } finally { delete process.env.ENGRAM_ROUTE_STARTUP_TIMEOUT_MS; e.done(); }
+});

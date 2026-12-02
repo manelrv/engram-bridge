@@ -1,0 +1,176 @@
+// /engram-route: manage engram-bridge routing from Gentle Shell (Pi). No model calls, no tokens.
+import { basename } from "node:path";
+import { runEngine, PROJECT_RE, TARGET_RE } from "./engine.js";
+
+const QUERY_TIMEOUT_MS = 30_000;
+const RUN_TIMEOUT_MS = 15 * 60_000;
+const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all]";
+const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install engram-bridge";
+const SUBCOMMANDS = ["add", "remove", "sync"];
+
+let pending = Promise.resolve();
+/** Resolves when the in-flight session_start check is done (tests; Pi never awaits it). */
+export const settled = () => pending;
+
+const startupTimeout = () => Number(process.env.ENGRAM_ROUTE_STARTUP_TIMEOUT_MS) || 8_000;
+
+// Engine text is already redacted; still keep notices one-line-ish and bounded.
+const clean = (s, max = 300) => String(s ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max);
+
+function parseArgs(raw) {
+  const tokens = String(raw ?? "").trim().split(/\s+/).filter(Boolean);
+  const out = { positional: [], all: false, project: undefined, error: null };
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === "--all") out.all = true;
+    else if (t === "--project") {
+      const v = tokens[++i];
+      if (v === undefined || !PROJECT_RE.test(v)) { out.error = `Invalid or missing value for --project. ${USAGE}`; return out; }
+      out.project = v;
+    } else if (t.startsWith("-")) { out.error = `Unknown option '${clean(t, 40)}'. ${USAGE}`; return out; }
+    else out.positional.push(t);
+  }
+  return out;
+}
+
+/** Project rule: explicit --project, else basename of Pi's cwd. */
+function currentProject(parsed, ctx) {
+  const name = parsed.project ?? basename(String(ctx.cwd ?? ""));
+  return PROJECT_RE.test(name) ? name : null;
+}
+
+function engineError(r, what) {
+  if (r.missing) return NOT_INSTALLED;
+  if (r.timedOut) return `engram-bridge ${what} timed out.`;
+  const detail = clean(r.json?.error);
+  const base = r.code === 3 ? `engram-bridge refused ${what} (safety check, nothing pushed)`
+    : r.code === 2 ? `engram-bridge ${what}: usage or configuration error (run 'engram-bridge doctor')`
+    : r.code === 1 ? `engram-bridge ${what} failed`
+    : `engram-bridge ${what} failed (exit ${r.code ?? "?"})`;
+  return detail ? `${base}: ${detail}` : base;
+}
+
+const lastRunText = (lr) => lr == null ? "never"
+  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}`;
+
+function table(rows) {
+  const w = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
+  return rows.map((r) => r.map((cell, c) => cell.padEnd(w[c])).join("  ").trimEnd()).join("\n");
+}
+
+async function showStatus(parsed, ctx) {
+  const project = currentProject(parsed, ctx);
+  const [list, status] = await Promise.all([runEngine(["list", "--json"], QUERY_TIMEOUT_MS), runEngine(["status", "--json"], QUERY_TIMEOUT_MS)]);
+  for (const [r, what] of [[list, "list"], [status, "status"]]) {
+    if (r.code !== 0 || !r.json) return ctx.ui.notify(engineError(r, what), "error");
+  }
+  const owner = (list.json.targets ?? []).find((t) => (t.projects ?? []).includes(project));
+  const head = `engram-route — project: ${project ?? "(unknown, use --project)"} → ${owner ? owner.name : "source only"}`;
+  const rows = [["TARGET", "PROJECT", "LAST RUN"]];
+  const seen = new Set();
+  for (const t of status.json.targets ?? []) {
+    for (const p of t.projects ?? []) {
+      seen.add(`${t.name}/${p.name}`);
+      rows.push([t.name, (p.name === project ? "* " : "") + p.name, lastRunText(p.last_run)]);
+    }
+  }
+  for (const t of list.json.targets ?? []) {
+    for (const p of t.projects ?? []) if (!seen.has(`${t.name}/${p}`)) rows.push([t.name, (p === project ? "* " : "") + p, "never"]);
+  }
+  ctx.ui.notify(rows.length === 1 ? `${head}\n(no routed projects)` : `${head}\n${table(rows)}`, "info");
+}
+
+async function mutate(verb, argv, okMessage, ctx) {
+  const r = await runEngine(argv, QUERY_TIMEOUT_MS);
+  if (r.code === 0) ctx.ui.notify(okMessage, "info");
+  else ctx.ui.notify(engineError(r, verb), "error");
+}
+
+async function sync(parsed, ctx) {
+  let argv;
+  if (parsed.all) argv = ["run", "--json"];
+  else {
+    const project = currentProject(parsed, ctx);
+    if (!project) return ctx.ui.notify(`Cannot derive a valid project name from '${clean(basename(String(ctx.cwd ?? "")), 60)}'. Use --project NAME.`, "error");
+    argv = ["run", "--project", project, "--json"];
+  }
+  const r = await runEngine(argv, RUN_TIMEOUT_MS);
+  const results = r.json?.results;
+  if (!Array.isArray(results)) return ctx.ui.notify(engineError(r, "sync"), "error");
+  if (results.length === 0) return ctx.ui.notify("Nothing to sync (no routed projects matched).", r.code === 0 ? "info" : "error");
+  const lines = results.map((x) => x.ok
+    ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)`
+    : `${x.target}/${x.project}: FAILED${x.pending_remirror ? " (remirror pending)" : ""} — ${clean(x.error) || "unknown error"}`);
+  const prefix = r.code === 0 ? "Sync ok" : r.code === 3 ? "Sync refused (safety check)" : "Sync finished with failures";
+  ctx.ui.notify(`${prefix}\n${lines.join("\n")}`, r.code === 0 ? "info" : "error");
+}
+
+async function handler(args, ctx) {
+  const parsed = parseArgs(args);
+  if (parsed.error) return ctx.ui.notify(parsed.error, "error");
+  const [sub, ...rest] = parsed.positional;
+  if (sub !== undefined && !SUBCOMMANDS.includes(sub)) return ctx.ui.notify(`Unknown subcommand '${clean(sub, 40)}'. ${USAGE}`, "error");
+
+  if (sub === "sync") {
+    if (rest.length || (parsed.all && parsed.project)) return ctx.ui.notify(USAGE, "error");
+    return sync(parsed, ctx);
+  }
+  if (sub === undefined) return showStatus(parsed, ctx);
+
+  const project = currentProject(parsed, ctx);
+  if (!project) return ctx.ui.notify(`Cannot derive a valid project name from '${clean(basename(String(ctx.cwd ?? "")), 60)}'. Use --project NAME.`, "error");
+  if (sub === "add") {
+    const target = rest[0];
+    if (rest.length !== 1 || !TARGET_RE.test(target)) return ctx.ui.notify(`Missing or invalid target name. ${USAGE}`, "error");
+    return mutate("add", ["add", project, "--target", target, "--json"], `Project '${project}' now routes to '${target}'. Run /engram-route sync to push now.`, ctx);
+  }
+  if (rest.length) return ctx.ui.notify(USAGE, "error");
+  return mutate("remove", ["remove", project, "--json"], `Project '${project}' removed from routing (source only). Data is not deleted.`, ctx);
+}
+
+async function getArgumentCompletions(prefix) {
+  try {
+    const m = /^(\S*)(\s+(.*))?$/s.exec(prefix ?? "");
+    if (!m) return null;
+    if (m[2] === undefined) {
+      const items = SUBCOMMANDS.filter((s) => s.startsWith(m[1])).map((s) => ({ value: s, label: s }));
+      return items.length ? items : null;
+    }
+    if (m[1] !== "add" || /\s/.test(m[3] ?? "")) return null;
+    const r = await runEngine(["list", "--json"], 5_000);
+    if (r.code !== 0 || !Array.isArray(r.json?.targets)) return null;
+    const items = r.json.targets.map((t) => t.name).filter((n) => typeof n === "string" && n.startsWith(m[3] ?? ""))
+      .map((n) => ({ value: `add ${n}`, label: n }));
+    return items.length ? items : null;
+  } catch { return null; }
+}
+
+async function startupCheck(ctx) {
+  const t = startupTimeout();
+  const [status, doctor] = await Promise.all([runEngine(["status", "--json"], t), runEngine(["doctor", "--json"], t)]);
+  const problems = [];
+  for (const tg of status.json?.targets ?? []) {
+    for (const p of tg.projects ?? []) {
+      const lr = p.last_run;
+      if (lr?.ok === false) problems.push(`${tg.name}/${p.name}: last sync failed${lr.error ? ` (${clean(lr.error, 120)})` : ""}`);
+      else if (lr?.pending_remirror) problems.push(`${tg.name}/${p.name}: remirror pending`);
+    }
+  }
+  for (const c of doctor.json?.checks ?? []) {
+    if (c.status === "fail") problems.push(`doctor ${clean(c.id, 40)}${c.target ? ` [${clean(c.target, 40)}]` : ""}: ${clean(c.message, 120)}`);
+  }
+  if (problems.length === 0) return;
+  ctx.ui.notify(`engram-route: ${problems.length} problem(s)\n${problems.slice(0, 5).join("\n")}${problems.length > 5 ? "\n…" : ""}\nRun /engram-route sync, or 'engram-bridge doctor' for details.`, "warning");
+}
+
+export default function (pi) {
+  pi.registerCommand("engram-route", {
+    description: "Show/manage engram-bridge routing: add <target> | remove | sync [--all]",
+    getArgumentCompletions,
+    handler,
+  });
+  pi.on("session_start", (_event, ctx) => {
+    // Fire and forget: never block or crash startup.
+    pending = startupCheck(ctx).catch(() => {});
+  });
+}
