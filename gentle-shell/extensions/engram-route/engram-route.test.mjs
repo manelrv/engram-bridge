@@ -566,3 +566,18 @@ test("rejects a numeric v1 status timestamp and non-boolean sync outcome", async
     } finally { e.done(); }
   }
 });
+
+test("legacy add keeps its notice for an exit-zero non-JSON project reply", async () => {
+  const e = env({ project: { code: 0, stdout: "not json" } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add archive", ctx());
+    assert.deepEqual(e.allCalls(), [
+      ["project", "--cwd", "/home/u/work/alpha", "--json"],
+    ]);
+    assert.deepEqual(notes, [{
+      l: "error",
+      m: "engram-bridge project returned an unexpected result. Use --project <name>.",
+    }]);
+  } finally { e.done(); }
+});

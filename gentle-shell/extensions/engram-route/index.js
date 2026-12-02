@@ -52,7 +52,7 @@ async function resolveProject(parsed, ctx) {
     const detail = r.unsupportedContract ? "" : clean(r.json?.error);
     return { unresolved: true, error: `Engram cannot resolve a project for this directory${detail ? ` (${detail})` : ""}. ${USE_PROJECT}` };
   }
-  if (r.unsupportedContract || r.code !== 0 || !queryOk(r.json)) return { error: engineError(r, "project") };
+  if (r.unsupportedContract || r.code !== 0 || (r.json != null && !queryOk(r.json))) return { error: engineError(r, "project") };
   const { project, target } = r.json ?? {};
   if (typeof project !== "string" || !PROJECT_RE.test(project) || !(target === null || (typeof target === "string" && TARGET_RE.test(target)))) {
     return { error: `engram-bridge project returned an unexpected result. ${USE_PROJECT}` };
