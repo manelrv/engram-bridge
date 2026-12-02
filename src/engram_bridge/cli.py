@@ -9,7 +9,7 @@ from . import CONTRACT, __version__, bridge, doctor, schedule
 from . import config as cfgmod
 from . import engram as eg
 from . import tokens
-from .errors import BridgeError, ConfigError, SafetyError
+from .errors import BridgeError, ConfigError, SafetyError, SecretError
 
 
 def _abs_store(value):
@@ -59,6 +59,9 @@ def build_parser():
                     help="Keychain account for --token-keychain (default: $USER)")
     g.add_argument("--token-secret-tool", nargs="+", metavar="K=V")
     g.add_argument("--token-env", metavar="VAR")
+    ta.add_argument("--token-stdin", action="store_true",
+                    help="read the token from stdin (one line) and store it in the Keychain or secret-tool item "
+                         "named by --token-keychain / --token-secret-tool; never passed in argv")
     ta.add_argument("--no-configure-store", action="store_true",
                     help="do not run `engram cloud config --server URL` against the target store")
     tr = tsub.add_parser("remove", parents=[common], help="remove a target from the config (never deletes data)",
@@ -138,6 +141,14 @@ def cmd_init(args, out):
     return 0
 
 
+def _read_stdin_token():
+    try:
+        data = sys.stdin.read()
+    except (OSError, UnicodeDecodeError):
+        raise SecretError("cannot read the token from stdin; refusing")
+    return data[:-2] if data.endswith("\r\n") else data[:-1] if data.endswith("\n") else data
+
+
 def cmd_target_add(args, out):
     cfg = _load(args)
     raw = copy.deepcopy(cfg.raw)
@@ -147,6 +158,10 @@ def cmd_target_add(args, out):
             raise ConfigError("%s must not be empty" % flag)
     if args.token_keychain_account and not args.token_keychain:
         raise ConfigError("--token-keychain-account requires --token-keychain")
+    if args.token_stdin and args.token_env:
+        raise ConfigError("--token-stdin cannot be combined with --token-env")
+    if args.token_stdin and not (args.token_keychain or args.token_secret_tool):
+        raise ConfigError("--token-stdin requires --token-keychain or --token-secret-tool")
     if args.token_keychain:
         t["token"] = {"keychain": {"service": args.token_keychain}}
         if args.token_keychain_account:
@@ -167,11 +182,15 @@ def cmd_target_add(args, out):
     eng = bridge.make_engram(new_cfg)
     bridge.ensure_supported(eng)  # also with --no-configure-store: the saved target will drive writes
     token = None
-    if not args.no_configure_store:  # only the Engram status calls need a value to redact; it is never sent
+    if args.token_stdin:  # everything above passed: only now touch the secret store
+        token = _read_stdin_token()
+        tokens.store(new.token, token, eng.extra_strip)
+    elif not args.no_configure_store:  # only the Engram status calls need a value to redact; it is never sent
         try:
             token = tokens.resolve(new.token, eng.extra_strip)
         except Exception:  # best effort: any failure just means nothing to redact
             pass
+    if not args.no_configure_store:
         try:
             eng.run(new.store, ["cloud", "config", "--server", new.server], hide=[token])
         except BridgeError as ex:

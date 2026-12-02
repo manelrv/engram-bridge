@@ -1,6 +1,7 @@
 """Token backends: macOS Keychain, Linux Secret Service (secret-tool), environment."""
 import getpass
 import os
+import re
 import subprocess
 import unicodedata
 
@@ -8,6 +9,9 @@ from .engram import scrubbed_env
 from .errors import SecretError
 
 TIMEOUT = 30
+# `security -i` reads shell-like command lines; only values made of these characters are passed through
+# unquoted, so there is no quoting to get wrong. Anything else is refused (fail closed).
+_SECURITY_SAFE = re.compile(r"[A-Za-z0-9._~+/=:@][A-Za-z0-9._~+/=:@-]*")
 
 
 def describe(spec):
@@ -55,3 +59,49 @@ def resolve(spec, hide=()):
     if any(unicodedata.category(c) == "Cc" for c in value):
         raise SecretError("token source %s holds a value with a control character; refusing" % describe(spec))
     return value
+
+
+def _check_token(value):
+    if not value:
+        raise SecretError("the token read from stdin is empty; refusing")
+    if any(unicodedata.category(c) == "Cc" for c in value):
+        raise SecretError("the token read from stdin holds a control character; refusing")
+
+
+def _run_store(argv, stdin, spec, hide):
+    """Run a store helper with the token on stdin only. Its output is never shown: it could echo the token."""
+    try:
+        p = subprocess.run(argv, input=stdin, env=scrubbed_env(hide), capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        raise SecretError("token store %s failed: %s" % (describe(spec), type(ex).__name__))
+    if p.returncode != 0:
+        raise SecretError("token store %s failed (exit %d)" % (describe(spec), p.returncode))
+
+
+def store(spec, token, hide=()):
+    """Store `token` for a keychain or secret-tool token spec, then read it back to prove it is there.
+
+    The token only travels on the helper's stdin, never in argv. Raises SecretError (nothing usable stored) when
+    the token is empty, has a control character, cannot be represented safely for `security -i`, or the helper
+    fails. Keychain items are updated in place (`-U`)."""
+    _check_token(token)
+    if "keychain" in spec:
+        k = spec["keychain"]
+        account = k.get("account") or os.environ.get("USER") or getpass.getuser()
+        if not all(_SECURITY_SAFE.fullmatch(v) for v in (token, k["service"], account)):
+            raise SecretError("the token, keychain service or account cannot be passed safely to `security -i` "
+                              "(allowed: letters, digits and . _ ~ + / = : @ -, not starting with -); refusing. "
+                              "Use --token-secret-tool, or add the Keychain item yourself and omit --token-stdin")
+        line = "add-generic-password -U -s %s -a %s -w %s\n" % (k["service"], account, token)
+        _run_store(["security", "-i"], line, spec, hide)
+    else:
+        argv = ["secret-tool", "store", "--label=engram-bridge"]
+        for key, val in spec["secret_tool"]["attributes"].items():
+            argv += [key, val]
+        _run_store(argv, token, spec, hide)
+    try:
+        ok = resolve(spec, hide) == token
+    except SecretError:
+        ok = False
+    if not ok:
+        raise SecretError("token store %s could not be verified after storing" % describe(spec))

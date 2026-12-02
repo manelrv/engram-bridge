@@ -1,0 +1,278 @@
+"""S9.2: `target add --token-stdin` stores the token through fake `security` / `secret-tool` helpers on PATH."""
+import io
+import json
+import os
+import shlex
+import unittest
+from unittest import mock
+
+from engram_bridge import tokens
+from tests.support import Base
+
+TOKEN = "synthetic-stdin-token-AbC123_xyz"
+
+FAKE_SECURITY = r'''#!/usr/bin/env python3
+import json, os, shlex, sys
+d = os.environ["FAKE_DIR"]
+sp = os.path.join(d, "store.json")
+store = json.load(open(sp)) if os.path.exists(sp) else {}
+argv = sys.argv[1:]
+stdin = sys.stdin.read() if argv == ["-i"] else None
+open(os.path.join(d, "calls.jsonl"), "a").write(json.dumps({"tool": "security", "argv": argv, "stdin": stdin}) + "\n")
+def opts(parts):
+    o = {"-U": False}
+    i = 0
+    while i < len(parts):
+        if parts[i] == "-U":
+            o["-U"] = True
+            i += 1
+        else:
+            o[parts[i]] = parts[i + 1]
+            i += 2
+    return o
+if argv == ["-i"]:
+    for line in stdin.splitlines():
+        parts = shlex.split(line)
+        assert parts[0] == "add-generic-password", parts
+        o = opts(parts[1:])
+        if os.environ.get("FAKE_FAIL"):
+            sys.stderr.write("boom " + o["-w"] + "\n")
+            sys.exit(1)
+        key = o["-s"] + "|" + o["-a"]
+        if key in store and not o["-U"]:
+            sys.stderr.write("already exists\n")
+            sys.exit(45)
+        if not os.environ.get("FAKE_NOSTORE"):
+            store[key] = o["-w"]
+            json.dump(store, open(sp, "w"))
+elif argv[0] == "find-generic-password":
+    o = {argv[i]: argv[i + 1] for i in range(1, len(argv) - 1, 2)}
+    key = o["-s"] + "|" + o["-a"]
+    if key not in store:
+        sys.exit(44)
+    print(store[key])
+'''
+
+FAKE_SECRET_TOOL = r'''#!/usr/bin/env python3
+import json, os, sys
+d = os.environ["FAKE_DIR"]
+sp = os.path.join(d, "store.json")
+store = json.load(open(sp)) if os.path.exists(sp) else {}
+argv = sys.argv[1:]
+stdin = sys.stdin.read() if argv[0] == "store" else None
+open(os.path.join(d, "calls.jsonl"), "a").write(json.dumps({"tool": "secret-tool", "argv": argv, "stdin": stdin}) + "\n")
+if argv[0] == "store":
+    if os.environ.get("FAKE_FAIL"):
+        sys.exit(1)
+    if not os.environ.get("FAKE_NOSTORE"):
+        store["|".join(a for a in argv[2:])] = stdin
+        json.dump(store, open(sp, "w"))
+else:
+    key = "|".join(argv[1:])
+    if key not in store:
+        sys.exit(1)
+    sys.stdout.write(store[key])
+'''
+
+
+class TokenStdin(Base):
+    def setUp(self):
+        super().setUp()
+        self.cli("init", "--source", self.src)
+        self.fake = os.path.join(self.tmp, "fake")
+        os.mkdir(self.fake)
+        for name, body in (("security", FAKE_SECURITY), ("secret-tool", FAKE_SECRET_TOOL)):
+            path = os.path.join(self.fake, name)
+            with open(path, "w") as f:
+                f.write(body)
+            os.chmod(path, 0o755)
+        p = mock.patch.dict(os.environ, {"PATH": self.fake + os.pathsep + os.environ["PATH"], "FAKE_DIR": self.fake,
+                                         "USER": "tester"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def add(self, stdin, *extra, kind="tA", name="alpha", json_out=False):
+        with mock.patch("sys.stdin", io.StringIO(stdin)):
+            return self.cli("target", "add", name, "--store", self.stores[kind], "--server", self.SERVERS[kind],
+                            *extra, *(["--json"] if json_out else []))
+
+    def load(self):
+        with open(self.cfg) as f:
+            return json.load(f)
+
+    def helper_calls(self):
+        try:
+            with open(os.path.join(self.fake, "calls.jsonl")) as f:
+                return [json.loads(l) for l in f]
+        except FileNotFoundError:
+            return []
+
+    def stored(self):
+        try:
+            with open(os.path.join(self.fake, "store.json")) as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {}
+
+    def store_calls(self):
+        return [c for c in self.helper_calls() if c["argv"][:1] in (["-i"], ["store"])]
+
+    def assert_nothing_saved(self):
+        self.assertEqual(self.load()["targets"], [])
+        self.assertEqual(self.stored(), {})
+
+    def everything_written(self):
+        blobs = []
+        for root, _, files in os.walk(self.cfgdir):
+            for f in files:
+                with open(os.path.join(root, f), errors="replace") as fh:
+                    blobs.append(fh.read())
+        return "".join(blobs)
+
+    # keychain
+    def test_keychain_stores_via_security_stdin_and_never_in_argv_or_output(self):
+        rc, out, err = self.add(TOKEN + "\n", "--token-keychain", "svc/alpha", "--token-stdin")
+        self.assertEqual((rc, out.strip(), err), (0, "added target alpha", ""))
+        self.assertEqual(self.stored(), {"svc/alpha|tester": TOKEN})
+        self.assertEqual(self.load()["targets"][0]["token"], {"keychain": {"service": "svc/alpha"}})
+        calls = self.store_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["argv"], ["-i"])
+        self.assertEqual(shlex.split(calls[0]["stdin"]),
+                         ["add-generic-password", "-U", "-s", "svc/alpha", "-a", "tester", "-w", TOKEN])
+        for c in self.helper_calls():
+            self.assertNotIn(TOKEN, " ".join(c["argv"]))
+        for r in self.log():
+            self.assertNotIn(TOKEN, json.dumps(r["argv"]))
+        self.assertNotIn(TOKEN, self.everything_written())
+        self.assertEqual(tokens.resolve({"keychain": {"service": "svc/alpha"}}), TOKEN)
+
+    def test_keychain_account_and_json_output(self):
+        rc, doc, err = self.cli_json_add("--token-keychain", "svc/alpha", "--token-keychain-account", "bob")
+        self.assertEqual((rc, doc), (0, {"ok": True, "contract": 1}))
+        self.assertEqual(self.stored(), {"svc/alpha|bob": TOKEN})
+        self.assertNotIn(TOKEN, err)
+
+    def cli_json_add(self, *extra):
+        rc, out, err = self.add(TOKEN + "\n", *extra, "--token-stdin", json_out=True)
+        self.assertNotIn(TOKEN, out)
+        return rc, json.loads(out), err
+
+    def test_update_semantics_replaces_an_existing_item(self):
+        self.assertEqual(self.add("old-token-1\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
+        self.assertEqual(self.cli("target", "remove", "alpha")[0], 0)
+        self.assertEqual(self.add("new-token-2\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
+        self.assertEqual(self.stored(), {"svc/alpha|tester": "new-token-2"})
+        for c in self.store_calls():
+            self.assertIn(" -U ", c["stdin"])
+
+    def test_trailing_crlf_is_stripped(self):
+        self.assertEqual(self.add(TOKEN + "\r\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
+        self.assertEqual(self.stored(), {"svc/alpha|tester": TOKEN})
+
+    # secret-tool
+    def test_secret_tool_stores_with_token_on_stdin_only(self):
+        rc, out, err = self.add(TOKEN + "\n", "--token-secret-tool", "service=engram-bridge", "target=alpha",
+                                "--token-stdin")
+        self.assertEqual((rc, out.strip(), err), (0, "added target alpha", ""))
+        calls = self.store_calls()
+        self.assertEqual(calls[0]["argv"], ["store", "--label=engram-bridge", "service", "engram-bridge", "target", "alpha"])
+        self.assertEqual(calls[0]["stdin"], TOKEN)
+        for c in self.helper_calls():
+            self.assertNotIn(TOKEN, " ".join(c["argv"]))
+        self.assertNotIn(TOKEN, self.everything_written())
+        spec = {"secret_tool": {"attributes": {"service": "engram-bridge", "target": "alpha"}}}
+        self.assertEqual(tokens.resolve(spec), TOKEN)
+
+    def test_secret_tool_accepts_characters_security_cannot_quote(self):
+        odd = "a b\"c'd$e\\f"
+        self.assertEqual(self.add(odd + "\n", "--token-secret-tool", "k=v", "--token-stdin")[0], 0)
+        self.assertEqual(self.store_calls()[0]["stdin"], odd)
+
+    # refusals
+    def test_empty_and_control_character_tokens_refused_with_nothing_saved(self):
+        for bad in ("", "\n", "ab\x01cd\n", "a\nb\n", "ab\x7fcd\n"):
+            for src in (("--token-keychain", "svc/alpha"), ("--token-secret-tool", "k=v")):
+                rc, out, err = self.add(bad, *src, "--token-stdin")
+                self.assertEqual(rc, 3, (bad, src))
+                self.assertIn("refus", err)
+                self.assertNotIn("ab\x01cd", err + out)
+                self.assert_nothing_saved()
+        self.assertEqual(self.store_calls(), [])
+        self.assertEqual([r for r in self.log() if r["argv"][:2] == ["cloud", "config"]], [])
+
+    def test_security_fails_closed_on_tokens_it_cannot_quote(self):
+        for bad in ("a b", 'a"b', "a'b", "a\\b", "a$b", "a;b", "a#b", "-leading", "tok`x", "ünï"):
+            rc, out, err = self.add(bad + "\n", "--token-keychain", "svc/alpha", "--token-stdin")
+            self.assertEqual(rc, 3, bad)
+            self.assertIn("security -i", err)
+            self.assertNotIn(bad, err + out)
+            self.assert_nothing_saved()
+        self.assertEqual(self.store_calls(), [])
+
+    def test_security_fails_closed_on_service_or_account_it_cannot_quote(self):
+        for extra in (("--token-keychain", "my svc"), ("--token-keychain", "svc", "--token-keychain-account", 'a"b')):
+            rc, _, err = self.add(TOKEN + "\n", *extra, "--token-stdin")
+            self.assertEqual(rc, 3)
+            self.assertIn("security -i", err)
+            self.assert_nothing_saved()
+        self.assertEqual(self.store_calls(), [])
+
+    def test_stdin_with_token_env_is_a_usage_error(self):
+        rc, out, err = self.add(TOKEN + "\n", "--token-env", "X", "--token-stdin")
+        self.assertEqual(rc, 2)
+        self.assertIn("--token-stdin cannot be combined with --token-env", err)
+        self.assertNotIn(TOKEN, err + out)
+        self.assert_nothing_saved()
+        rc, out, _ = self.add(TOKEN + "\n", "--token-env", "X", "--token-stdin", json_out=True)
+        self.assertEqual(rc, 2)
+        doc = json.loads(out)
+        self.assertEqual((doc["contract"], doc["ok"]), (1, False))
+        self.assertEqual(doc["error"], "--token-stdin cannot be combined with --token-env")
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_stdin_without_a_token_source_is_a_usage_error(self):
+        rc, out, err = self.add(TOKEN + "\n", "--token-stdin")
+        self.assertEqual(rc, 2)
+        self.assertIn("--token-stdin requires --token-keychain or --token-secret-tool", err)
+        self.assert_nothing_saved()
+        rc, out, _ = self.add(TOKEN + "\n", "--token-stdin", json_out=True)
+        self.assertEqual(rc, 2)
+        doc = json.loads(out)
+        self.assertEqual((doc["contract"], doc["ok"]), (1, False))
+        self.assertEqual(doc["error"], "--token-stdin requires --token-keychain or --token-secret-tool")
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_store_failure_saves_nothing_and_message_is_redacted(self):
+        for src in (("--token-keychain", "svc/alpha"), ("--token-secret-tool", "k=v")):
+            with mock.patch.dict(os.environ, {"FAKE_FAIL": "1"}):
+                rc, out, err = self.add(TOKEN + "\n", *src, "--token-stdin")
+            self.assertEqual(rc, 3)
+            self.assertIn("token store", err)
+            self.assertNotIn(TOKEN, out + err)
+            self.assert_nothing_saved()
+
+    def test_unverifiable_store_saves_nothing(self):
+        for src in (("--token-keychain", "svc/alpha"), ("--token-secret-tool", "k=v")):
+            with mock.patch.dict(os.environ, {"FAKE_NOSTORE": "1"}):
+                rc, out, err = self.add(TOKEN + "\n", *src, "--token-stdin")
+            self.assertEqual(rc, 3)
+            self.assertNotIn(TOKEN, out + err)
+            self.assertEqual(self.load()["targets"], [])
+
+    def test_rejected_target_does_not_touch_the_secret_store(self):
+        self.assertEqual(self.add(TOKEN + "\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
+        before = self.stored()
+        rc, _, _ = self.add("other-token\n", "--token-keychain", "svc/alpha", "--token-stdin")  # duplicate name
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.stored(), before)
+
+    # preserve
+    def test_without_the_flag_nothing_is_stored(self):
+        self.assertEqual(self.add("ignored\n", "--token-keychain", "svc/alpha")[0], 0)
+        self.assertEqual(self.store_calls(), [])
+        self.assertEqual(self.stored(), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

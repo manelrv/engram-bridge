@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `doctor` `target.server_health` (HTTPS `GET /health`, TLS verified, must answer as `engram-cloud`) and an authenticated `target.token` probe (`GET /sync/pull?project=P`: 401/403 → "token rejected by server"); `warn` when the schedule is installed and the token comes from an environment variable.
 - `target add` runs `engram cloud config --server URL` against the target store and requires the exact `Server:` line (`--no-configure-store` skips it); `--token-keychain-account ACCOUNT`.
 - Configuration rejects an `http://` server for a target with a token (Engram refuses bearer tokens over plain http); `http://localhost` stays allowed for token-less labs.
+- `target add --token-stdin`: reads the token from stdin and stores it in the Keychain (`security -i`, `add-generic-password -U`) or `secret-tool`, verifies it by reading it back, never exposes it in argv, output, config or state; refuses tokens that `security -i` cannot take unquoted.
 - Scheduled runs: launchd agent (macOS) and systemd user timer (Linux).
 - Gentle Shell (Pi) package `/engram-route`: list, add, remove, sync, session-start failure notice.
 - Documentation: README, guide, SECURITY, CONTRIBUTING, example configs, draft upstream comment.

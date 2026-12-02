@@ -57,6 +57,13 @@ secret-tool store --label="engram-bridge personal" service engram-bridge target 
 engram-bridge target add personal --store ~/.engram-personal \
   --server https://engram.example.com --token-secret-tool service=engram-bridge target=personal
 
+# Or let engram-bridge store it: the token is read from stdin (never from argv) and written with
+# `security -i` (macOS, add-generic-password -U) or `secret-tool store` (Linux), then read back to verify
+printf '%s' "$TOKEN" | engram-bridge target add personal --store ~/.engram-personal \
+  --server https://engram.example.com --token-keychain engram-bridge/personal --token-stdin
+# macOS only accepts tokens, services and accounts made of letters, digits and . _ ~ + / = : @ - (not starting
+# with -) this way; anything else is refused. secret-tool accepts any printable token.
+
 # Any OS: environment variable (not available to scheduled runs: doctor warns about it)
 engram-bridge target add personal --store ~/.engram-personal \
   --server https://engram.example.com --token-env MY_TARGET_TOKEN
