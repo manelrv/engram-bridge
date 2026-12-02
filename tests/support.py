@@ -1,0 +1,135 @@
+"""Shared fixtures: a fake `engram` executable that records calls and returns canned output."""
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+from engram_bridge import cli
+
+STUB = r'''#!/usr/bin/env python3
+import json, os, sys
+d = os.environ["STUB_DIR"]
+data = os.environ.get("ENGRAM_DATA_DIR")
+kind = os.path.basename(data) if data else "none"
+rec = {"kind": kind, "argv": sys.argv[1:], "data_dir": data,
+       "token": os.environ.get("ENGRAM_CLOUD_TOKEN"),
+       "no_update": os.environ.get("ENGRAM_NO_UPDATE_CHECK"),
+       "env_keys": sorted(os.environ)}
+open(os.path.join(d, "log.jsonl"), "a").write(json.dumps(rec) + "\n")
+if sys.argv[1] == "export":
+    open(sys.argv[2], "w").write("{}")
+    t = os.path.dirname(sys.argv[2])
+    open(os.path.join(d, "tmpdirs"), "a").write(t + " " + oct(os.stat(t).st_mode & 0o777) + "\n")
+canned = json.load(open(os.path.join(d, "canned.json")))
+key = kind + " " + " ".join(sys.argv[1:])
+best = None
+for k in canned:
+    if key.startswith(k) and (best is None or len(k) > len(best)):
+        best = k
+r = canned.get(best, {"out": "", "rc": 0})
+sys.stdout.write(r.get("out", ""))
+sys.exit(r.get("rc", 0))
+'''
+
+
+def status_out(server, enrolled=None, versions="Versions: server 3.7.2; installed CLI 3.7.2\n"):
+    s = "Cloud status: configured\nServer: %s\n" % server
+    s += versions
+    if enrolled is not None:
+        s += "Project enrollment: %s (x)\n" % ("enrolled" if enrolled else "not enrolled")
+    return s
+
+
+class Base(unittest.TestCase):
+    SERVERS = {"tA": "https://a.example", "tB": "https://b.example"}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.stub = os.path.join(self.tmp, "stub")
+        os.mkdir(self.stub)
+        self.engram = os.path.join(self.stub, "engram")
+        with open(self.engram, "w") as f:
+            f.write(STUB)
+        os.chmod(self.engram, 0o755)
+        self.canned = {}
+        self.src = os.path.join(self.tmp, "src")
+        self.stores = {k: os.path.join(self.tmp, k) for k in self.SERVERS}
+        for d in [self.src, *self.stores.values()]:
+            os.mkdir(d)
+        self.cfgdir = os.path.join(self.tmp, "cfg")
+        self.cfg = os.path.join(self.cfgdir, "config.json")
+        env = {
+            "ENGRAM_BRIDGE_ENGRAM_BIN": self.engram, "STUB_DIR": self.stub,
+            "ENGRAM_BRIDGE_CONFIG": self.cfg, "ENGRAM_BRIDGE_TOKEN_A": "env-token-A",
+            "ENGRAM_BRIDGE_TOKEN_B": "env-token-B",
+            "ENGRAM_CLOUD_SERVER": "https://hostile.example", "ENGRAM_CLOUD_TOKEN": "hostile-token",
+            "ENGRAM_URL": "http://127.0.0.1:7437", "ENGRAM_CLOUD_SYNC": "1", "ENGRAM_PORT": "7437",
+            "ENGRAM_DATA_DIR": "/should/be/overridden",
+        }
+        p = mock.patch.dict(os.environ, env)
+        p.start()
+        self.addCleanup(p.stop)
+        self.set("none version", "engram 3.7.2\n")
+        self.set("src cloud status --project", status_out("x", False))
+        for k, server in self.SERVERS.items():
+            self.set(k + " cloud status", status_out(server, True))
+            self.set(k + " import", "3 imported, 0 updated, 1 skipped\n")
+
+    def set(self, key, out="", rc=0):
+        self.canned[key] = {"out": out, "rc": rc}
+        with open(os.path.join(self.stub, "canned.json"), "w") as f:
+            json.dump(self.canned, f)
+
+    def target(self, name, kind, projects=(), token="env", server=None):
+        tok = {"env": {"env": "ENGRAM_BRIDGE_TOKEN_" + kind[-1]}, None: None}.get(token, token)
+        t = {"name": name, "store": self.stores[kind], "server": server or self.SERVERS[kind],
+             "projects": list(projects)}
+        if tok is not None:
+            t["token"] = tok
+        return t
+
+    def write_config(self, targets=None, source=None):
+        if targets is None:
+            targets = [self.target("alpha", "tA", ["a"]), self.target("beta", "tB", ["b"])]
+        os.makedirs(self.cfgdir, exist_ok=True)
+        with open(self.cfg, "w") as f:
+            json.dump({"version": 1, "source": {"store": source or self.src}, "targets": targets}, f)
+
+    def log(self):
+        try:
+            with open(os.path.join(self.stub, "log.jsonl")) as f:
+                return [json.loads(l) for l in f]
+        except FileNotFoundError:
+            return []
+
+    def calls(self, kind=None):
+        return [r for r in self.log() if kind is None or r["kind"] == kind]
+
+    def cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                rc = cli.main(list(args))
+            except SystemExit as ex:
+                rc = ex.code
+        return rc, out.getvalue(), err.getvalue()
+
+    def cli_json(self, *args):
+        rc, out, err = self.cli(*args, "--json")
+        return rc, json.loads(out), err
+
+    def state(self):
+        with open(os.path.join(self.cfgdir, "state.json")) as f:
+            return json.load(f)
+
+    def assert_no_pushes(self):
+        for r in self.log():
+            a = r["argv"]
+            self.assertNotEqual(a[0], "sync")
+            self.assertNotIn(a[:2], (["cloud", "enroll"], ["cloud", "upgrade"]))
+            self.assertNotEqual(a[0], "import")

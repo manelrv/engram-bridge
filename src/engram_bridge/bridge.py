@@ -1,0 +1,150 @@
+"""Run algorithm: source export -> target import -> target sync -> remirror when owed."""
+import json
+import os
+import shutil
+import tempfile
+from dataclasses import asdict, dataclass
+from datetime import datetime
+
+from . import config as cfgmod
+from . import engram as eg
+from . import tokens
+from .errors import BridgeError, ConfigError, ParseError, SafetyError
+
+ERROR_LIMIT = 300
+
+
+@dataclass
+class Result:
+    target: str
+    project: str
+    ok: bool = True
+    imported: int = 0
+    updated: int = 0
+    skipped: int = 0
+    remirrored: bool = False
+    pending_remirror: bool = False
+    error: str | None = None
+    refused: bool = False
+
+    def to_json(self):
+        d = asdict(self)
+        del d["refused"]
+        return d
+
+
+def make_engram(cfg):
+    """An Engram runner that also strips the environment variables holding the configured tokens."""
+    names = [t.token["env"] for t in cfg.targets if t.token and "env" in t.token]
+    return eg.Engram(extra_strip=names)
+
+
+def read_state(cfg_path):
+    try:
+        with open(cfgmod.state_path(cfg_path)) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return {"targets": {}}
+    if not isinstance(state, dict) or not isinstance(state.get("targets"), dict):
+        return {"targets": {}}
+    return state
+
+
+def last_run(state, target, project):
+    entry = state["targets"].get(target, {}).get(project)
+    if not isinstance(entry, dict):
+        return None
+    return {"time": entry.get("time"), "ok": bool(entry.get("ok")), "imported": entry.get("imported", 0),
+            "updated": entry.get("updated", 0), "skipped": entry.get("skipped", 0),
+            "pending_remirror": bool(entry.get("pending_remirror")),
+            "error": eg.redact(entry["error"])[:ERROR_LIMIT] if entry.get("error") else None}
+
+
+def check_server(eng, target, token):
+    """Guard: the target store must report exactly one Server line equal to the configured server."""
+    try:
+        server = eg.parse_server(eng.run(target.store, ["cloud", "status"], token))
+    except BridgeError as ex:
+        raise SafetyError("cannot verify the server of target %s: %s" % (target.name, ex))
+    if server != target.server:
+        raise SafetyError("target %s store reports server %r, expected %r; refusing"
+                          % (target.name, server, target.server))
+
+
+def source_enrolled(eng, cfg, project):
+    """Fail closed: any failure or ambiguity is a refusal."""
+    try:
+        return eg.parse_enrollment(eng.run(cfg.source, ["cloud", "status", "--project", project]))
+    except BridgeError as ex:
+        raise SafetyError("cannot determine the source cloud enrollment of %s; refusing (%s)" % (project, ex))
+
+
+def ensure_not_source_enrolled(eng, cfg, project):
+    if source_enrolled(eng, cfg, project):
+        raise SafetyError("%s is enrolled in the source store's cloud; refusing" % project)
+
+
+def bridge_project(eng, cfg, target, token, r, tmp):
+    p = r.project
+    ensure_not_source_enrolled(eng, cfg, p)
+    path = os.path.join(tmp, p + ".json")
+    eng.run(cfg.source, ["export", path, "--project", p])
+    out = eng.run(target.store, ["import", path], token)
+    try:
+        r.imported, r.updated, r.skipped = eg.parse_import(out)
+    except ParseError as ex:
+        raise BridgeError("cannot parse import output (%s): %s" % (ex, eg.redact(out.strip(), [token])[-200:]))
+    if r.updated > 0:
+        r.pending_remirror = True
+    eng.run(target.store, ["sync", "--cloud", "--project", p], token)
+    if r.pending_remirror:
+        eng.run(target.store, ["cloud", "upgrade", "remirror", "--project", p], token)
+        r.pending_remirror = False
+        r.remirrored = True
+
+
+def select(cfg, target=None, project=None):
+    targets = [cfg.target(target)] if target else list(cfg.targets)
+    if project and not any(project in t.projects for t in targets):
+        raise ConfigError("project %r is not listed%s" % (project, " in target %s" % target if target else ""))
+    return [(t, [p for p in t.projects if not project or p == project]) for t in targets]
+
+
+def run(cfg, eng, target=None, project=None, dry_run=False):
+    selection = select(cfg, target, project)
+    state = read_state(cfg.path)
+    results = []
+    if dry_run:
+        return [Result(t.name, p) for t, projects in selection for p in projects]
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    tmp = tempfile.mkdtemp(prefix="engram-bridge-")
+    try:
+        for t, projects in selection:
+            if not projects:
+                continue
+            owed = {p: bool(state["targets"].get(t.name, {}).get(p, {}).get("pending_remirror")) for p in projects}
+            try:
+                token = tokens.resolve(t.token)
+                check_server(eng, t, token)
+            except SafetyError as ex:
+                results += [Result(t.name, p, False, pending_remirror=owed[p], error=str(ex)[:ERROR_LIMIT],
+                                   refused=True) for p in projects]
+                continue
+            for p in projects:
+                r = Result(t.name, p, pending_remirror=owed[p])
+                try:
+                    bridge_project(eng, cfg, t, token, r, tmp)
+                except SafetyError as ex:
+                    r.ok, r.refused, r.error = False, True, str(ex)[:ERROR_LIMIT]
+                except BridgeError as ex:
+                    r.ok, r.error = False, str(ex)[:ERROR_LIMIT]
+                results.append(r)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        for r in results:
+            state["targets"].setdefault(r.target, {})[r.project] = {
+                "time": now, "ok": r.ok, "imported": r.imported, "updated": r.updated,
+                "skipped": r.skipped, "pending_remirror": r.pending_remirror, "error": r.error}
+        if results:
+            cfgmod.save(cfgmod.state_path(cfg.path), state)
+    return results

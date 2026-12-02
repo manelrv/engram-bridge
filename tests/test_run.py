@@ -1,0 +1,228 @@
+import json
+import os
+import stat
+import unittest
+
+from tests.support import Base, status_out
+
+TOKEN = "synthetic-secret-token-123456"
+
+
+class Run(Base):
+    def setUp(self):
+        super().setUp()
+        self.write_config()
+
+    def argvs(self, kind):
+        return [r["argv"][:3] for r in self.calls(kind)]
+
+    def test_happy_path_sequence_and_json_shape(self):
+        rc, doc, _ = self.cli_json("run")
+        self.assertEqual(rc, 0)
+        self.assertEqual(doc["contract"], 1)
+        self.assertIs(doc["ok"], True)
+        self.assertEqual([(r["target"], r["project"]) for r in doc["results"]], [("alpha", "a"), ("beta", "b")])
+        r = doc["results"][0]
+        self.assertEqual(set(r), {"target", "project", "ok", "imported", "updated", "skipped",
+                                  "remirrored", "pending_remirror", "error"})
+        self.assertEqual((r["imported"], r["updated"], r["skipped"]), (3, 0, 1))
+        self.assertEqual([a[0] for a in self.argvs("src")], ["cloud", "export", "cloud", "export"])
+        self.assertEqual([a[0] for a in self.argvs("tA")], ["cloud", "import", "sync"])
+        self.assertEqual(self.calls("tA")[2]["argv"], ["sync", "--cloud", "--project", "a"])
+        self.assertEqual(self.calls("src")[1]["argv"][2:], ["--project", "a"])
+        self.assertEqual(self.calls("src")[0]["argv"], ["cloud", "status", "--project", "a"])
+        self.assertNotIn(["cloud", "upgrade", "remirror"], self.argvs("tA"))
+
+    def test_remirror_when_updated(self):
+        self.set("tA import", "0 imported, 2 updated, 0 skipped\n")
+        rc, doc, _ = self.cli_json("run")
+        self.assertEqual(rc, 0)
+        self.assertIs(doc["results"][0]["remirrored"], True)
+        self.assertIs(doc["results"][0]["pending_remirror"], False)
+        last = self.calls("tA")[-1]["argv"]
+        self.assertEqual(last, ["cloud", "upgrade", "remirror", "--project", "a"])
+
+    def test_pending_remirror_retried_until_success(self):
+        self.set("tA import", "0 imported, 1 updated, 0 skipped\n")
+        self.set("tA cloud upgrade remirror", "connection interrupted", rc=1)
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 1)
+        self.assertIs(doc["results"][0]["pending_remirror"], True)
+        self.assertIs(self.state()["targets"]["alpha"]["a"]["pending_remirror"], True)
+        self.set("tA import", "0 imported, 0 updated, 1 skipped\n")
+        self.set("tA cloud upgrade remirror", "", rc=0)
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 0)
+        self.assertIs(doc["results"][0]["remirrored"], True)
+        self.assertIs(self.state()["targets"]["alpha"]["a"]["pending_remirror"], False)
+        n = [r for r in self.calls("tA") if r["argv"][:3] == ["cloud", "upgrade", "remirror"]]
+        self.assertEqual(len(n), 2)
+
+    def test_pending_survives_a_sync_failure(self):
+        self.set("tA import", "0 imported, 1 updated, 0 skipped\n")
+        self.set("tA sync", "down", rc=1)
+        self.assertEqual(self.cli("run", "--target", "alpha")[0], 1)
+        self.assertIs(self.state()["targets"]["alpha"]["a"]["pending_remirror"], True)
+        self.set("tA import", "0 imported, 0 updated, 1 skipped\n")
+        self.set("tA sync", "", rc=0)
+        self.assertEqual(self.cli("run", "--target", "alpha")[0], 0)
+        self.assertIn(["cloud", "upgrade", "remirror", "--project", "a"], [r["argv"] for r in self.calls("tA")])
+
+    def test_project_failures_are_isolated(self):
+        self.write_config([self.target("alpha", "tA", ["a", "c"]), self.target("beta", "tB", ["b"])])
+        self.set("tA sync --cloud --project a", "boom", rc=1)
+        rc, doc, _ = self.cli_json("run")
+        self.assertEqual(rc, 1)
+        self.assertIs(doc["ok"], False)
+        self.assertEqual([r["ok"] for r in doc["results"]], [False, True, True])
+        self.assertIn("engram sync exited 1: boom", doc["results"][0]["error"])
+
+    def test_unparseable_import_fails_before_sync(self):
+        self.set("tA import", "done\n")
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot parse import output", doc["results"][0]["error"])
+        self.assertNotIn("sync", [a[0] for a in self.argvs("tA")])
+
+    def test_target_tokens_never_cross(self):
+        self.cli("run")
+        self.assertTrue(self.calls("tA") and self.calls("tB"))
+        self.assertEqual({r["token"] for r in self.calls("tA")}, {"env-token-A"})
+        self.assertEqual({r["token"] for r in self.calls("tB")}, {"env-token-B"})
+        self.assertEqual({r["token"] for r in self.calls("src")}, {None})
+        for r in self.log():
+            for k in ("ENGRAM_BRIDGE_TOKEN_A", "ENGRAM_BRIDGE_TOKEN_B", "ENGRAM_URL", "ENGRAM_CLOUD_SERVER",
+                      "ENGRAM_CLOUD_SYNC", "ENGRAM_PORT", "ENGRAM_BRIDGE_ENGRAM_BIN"):
+                self.assertNotIn(k, r["env_keys"])
+            self.assertEqual(r["no_update"], "1")
+            self.assertEqual(r["data_dir"], {"src": self.src, "tA": self.stores["tA"], "tB": self.stores["tB"]}[r["kind"]])
+
+    def test_hostile_inherited_token_never_reaches_tokenless_target(self):
+        self.write_config([self.target("alpha", "tA", ["a"], token=None)])
+        self.cli("run")
+        self.assertEqual({r["token"] for r in self.log()}, {None})
+
+    def test_aliased_stores_refused_before_any_call(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.src, link)
+        t = self.target("alpha", "tA", ["a"])
+        t["store"] = link
+        self.write_config([t])
+        rc, _, err = self.cli("run")
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.log(), [])
+
+    def test_server_line_must_be_exact_and_single(self):
+        for value in (self.SERVERS["tA"] + " \t", self.SERVERS["tA"] + "\nServer: https://b.example",
+                      "https://other.example"):
+            with self.subTest(value=value):
+                self.set("tA cloud status", status_out(value))
+                rc, doc, _ = self.cli_json("run", "--target", "alpha")
+                self.assertEqual(rc, 3)
+                self.assertIs(doc["results"][0]["ok"], False)
+                self.assert_no_pushes()
+
+    def test_missing_server_line_refused(self):
+        self.set("tA cloud status", "Cloud status: configured\n")
+        self.assertEqual(self.cli("run", "--target", "alpha")[0], 3)
+        self.assert_no_pushes()
+
+    def test_refused_target_does_not_block_other_target(self):
+        self.set("tA cloud status", status_out("https://other.example"))
+        rc, doc, _ = self.cli_json("run")
+        self.assertEqual(rc, 3)
+        self.assertEqual([r["ok"] for r in doc["results"]], [False, True])
+        self.assertEqual(self.argvs("tA"), [["cloud", "status"]])
+
+    def test_source_cloud_enrolled_project_refused(self):
+        self.set("src cloud status --project a", status_out("x", True))
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 3)
+        self.assertIn("source", doc["results"][0]["error"])
+        self.assert_no_pushes()
+        self.assertNotIn("export", [r["argv"][0] for r in self.log()])
+
+    def test_unknown_source_enrollment_fails_closed(self):
+        self.set("src cloud status --project a", "Cloud status: configured\nServer: x\n")
+        self.assertEqual(self.cli("run", "--target", "alpha")[0], 3)
+        self.assert_no_pushes()
+        self.set("src cloud status --project a", "boom", rc=1)
+        self.assertEqual(self.cli("run", "--target", "alpha")[0], 3)
+        self.assert_no_pushes()
+
+    def test_enrolled_project_does_not_stop_other_projects(self):
+        self.write_config([self.target("alpha", "tA", ["a", "c"])])
+        self.set("src cloud status --project a", status_out("x", True))
+        rc, doc, _ = self.cli_json("run")
+        self.assertEqual(rc, 3)
+        self.assertEqual([r["ok"] for r in doc["results"]], [False, True])
+
+    def test_missing_token_refuses_only_that_target(self):
+        del os.environ["ENGRAM_BRIDGE_TOKEN_A"]
+        rc, doc, _ = self.cli_json("run")
+        self.assertEqual(rc, 3)
+        self.assertEqual([r["ok"] for r in doc["results"]], [False, True])
+        self.assertIn("env:ENGRAM_BRIDGE_TOKEN_A", doc["results"][0]["error"])
+        self.assertEqual(self.calls("tA"), [])
+
+    def test_tokens_redacted_everywhere(self):
+        os.environ["ENGRAM_BRIDGE_TOKEN_A"] = TOKEN
+        for command, limit, code in (("sync", 300, 1), ("import", 200, 0)):
+            with self.subTest(command=command):
+                self.set("tA " + command, "Authorization: Bearer " + TOKEN + " " + "x" * (limit - 13), rc=code)
+                rc, out, err = self.cli("run", "--target", "alpha")
+                self.assertEqual(rc, 1)
+                jrc, jout, _ = self.cli("run", "--target", "alpha", "--json")
+                src, sout, serr = self.cli("status")
+                jsrc, jstat, _ = self.cli("status", "--json")
+                with open(os.path.join(self.cfgdir, "state.json")) as f:
+                    state = f.read()
+                for text in (out, err, jout, state, sout, serr, jstat):
+                    self.assertNotIn(TOKEN[-12:], text)
+                    self.assertNotIn(TOKEN, text)
+
+    def test_hand_edited_project_name_rejected_at_load(self):
+        t = self.target("alpha", "tA", ["../probe-export"])
+        self.write_config([t])
+        rc, _, err = self.cli("run")
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.log(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "probe-export.json")))
+
+    def test_dry_run_runs_nothing_and_writes_no_state(self):
+        rc, doc, _ = self.cli_json("run", "--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertIs(doc["dry_run"], True)
+        self.assertEqual(len(doc["results"]), 2)
+        self.assertEqual(self.log(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.cfgdir, "state.json")))
+
+    def test_filters_and_usage_errors(self):
+        rc, doc, _ = self.cli_json("run", "--project", "b")
+        self.assertEqual([(r["target"], r["project"]) for r in doc["results"]], [("beta", "b")])
+        self.assertEqual(self.calls("tA"), [])
+        self.assertEqual(self.cli("run", "--target", "nope")[0], 2)
+        self.assertEqual(self.cli("run", "--project", "nope")[0], 2)
+
+    def test_state_file_perms_and_other_entries_preserved(self):
+        self.cli("run")
+        p = os.path.join(self.cfgdir, "state.json")
+        self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
+        self.cli("run", "--project", "a")
+        self.assertIn("b", self.state()["targets"]["beta"])
+
+    def test_export_tmpdir_is_private_and_removed(self):
+        self.cli("run", "--target", "alpha")
+        with open(os.path.join(self.stub, "tmpdirs")) as f:
+            path, mode = f.read().split()
+        self.assertEqual(mode, "0o700")
+        self.assertFalse(os.path.exists(path))
+
+    def test_nothing_to_run_is_ok(self):
+        self.write_config([])
+        rc, doc, _ = self.cli_json("run")
+        self.assertEqual((rc, doc["ok"], doc["results"]), (0, True, []))
+
+
+if __name__ == "__main__":
+    unittest.main()
