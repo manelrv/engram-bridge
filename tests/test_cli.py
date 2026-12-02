@@ -276,6 +276,46 @@ class Misc(Base):
         self.assertEqual(self.cli("bogus")[0], 2)
         self.assertEqual(self.cli("run", "--nope")[0], 2)
 
+    BAD = {"init": ["init"], "target": ["target"], "target add": ["target", "add", "x"],
+           "target remove": ["target", "remove"], "list": ["list", "--nope"], "add": ["add"],
+           "remove": ["remove"], "run": ["run", "--unknown-option"], "status": ["status", "--nope"],
+           "doctor": ["doctor", "--nope"], "install-schedule": ["install-schedule", "--interval", "x"],
+           "uninstall-schedule": ["uninstall-schedule", "--nope"], "project": ["project", "--nope"],
+           "version": ["version", "--nope"], "unknown command": ["bogus"], "no command": []}
+
+    def test_usage_errors_are_one_json_envelope_under_json(self):
+        for name, argv in self.BAD.items():
+            for args in (argv + ["--json"], ["--json"] + argv):
+                with self.subTest(command=name, argv=args):
+                    rc, out, err = self.cli(*args)
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(err, "")
+                    self.assertEqual(len(out.splitlines()), 1)
+                    doc = json.loads(out)
+                    self.assertEqual(set(doc), {"contract", "ok", "error"})
+                    self.assertEqual((doc["contract"], doc["ok"]), (1, False))
+                    self.assertTrue(doc["error"])
+        _, out, _ = self.cli("run", "--unknown-option", "--json")
+        self.assertIn("--unknown-option", json.loads(out)["error"])
+
+    def test_usage_errors_without_json_keep_argparse_output(self):
+        for name, argv in self.BAD.items():
+            with self.subTest(command=name, argv=argv):
+                rc, out, err = self.cli(*argv)
+                self.assertEqual(rc, 2)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith("usage: engram-bridge"))
+                self.assertIn(": error: ", err)
+
+    def test_help_is_unchanged_by_json_handling(self):
+        for argv in (["--help"], ["run", "--help"], ["target", "add", "--help"]):
+            with self.subTest(argv=argv):
+                rc, out, err = self.cli(*argv)
+                rc_j, out_j, err_j = self.cli(*argv, "--json")
+                self.assertEqual((rc, err), (0, ""))
+                self.assertEqual((rc_j, out_j, err_j), (rc, out, err))
+                self.assertTrue(out.startswith("usage: engram-bridge"))
+
     def test_missing_config_exit_2_with_json_error(self):
         rc, doc, _ = self.cli_json("list")
         self.assertEqual(rc, 2)

@@ -1,3 +1,4 @@
+import json
 import os
 import plistlib
 import stat
@@ -59,6 +60,33 @@ class Sched(Base):
     def read(self, path):
         with open(path, "rb") as f:
             return f.read()
+
+    def assert_refused_for_control_chars(self, value_env=None, cfg=None):
+        before = os.listdir(self.home)
+        args = ["install-schedule"] + (["--config", cfg] if cfg else [])
+        with mock.patch.dict(os.environ, value_env or {}):
+            rc, out, _ = self.cli(*args, "--json")
+            dry_rc, _, _ = self.cli(*args, "--dry-run")
+        self.assertEqual(rc, 2)
+        doc = json.loads(out)
+        self.assertEqual((doc["contract"], doc["ok"]), (1, False))
+        self.assertIn("control character", doc["error"])
+        self.assertEqual(os.listdir(self.home), before)
+        self.assertEqual(self.tools(), [])
+        self.assertEqual(dry_rc, 2)
+
+    def check_control_characters_refused(self):
+        self.assert_refused_for_control_chars(cfg=os.path.join(self.tmp, "a\nExecStartPre=/bin/evil.json"))
+        self.assert_refused_for_control_chars(cfg=os.path.join(self.tmp, "a\tb.json"))
+        self.assert_refused_for_control_chars(cfg=os.path.join(self.tmp, "a\x1bb.json"))
+        self.assert_refused_for_control_chars(value_env={"ENGRAM_BRIDGE_ENGRAM_BIN": self.engram + "\n"})
+        self.assert_refused_for_control_chars(
+            value_env={"PATH": os.environ["PATH"] + os.pathsep + "/x\ny"})
+
+    def check_spaces_and_quotes_still_install(self):
+        cfg = os.path.join(self.tmp, 'my "cfg" dir', "c d.json")
+        rc, _, _ = self.cli("install-schedule", "--config", cfg)
+        self.assertEqual(rc, 0)
 
 
 class Darwin(Sched):
@@ -142,6 +170,12 @@ class Darwin(Sched):
         os.environ["STUB_FAIL"] = "print"
         self.assertEqual(status(), "warn")
 
+    def test_control_characters_are_refused_and_nothing_is_written(self):
+        self.check_control_characters_refused()
+
+    def test_spaces_and_quotes_in_values_still_install(self):
+        self.check_spaces_and_quotes_still_install()
+
 
 class Linux(Sched):
     def unit(self, n):
@@ -205,6 +239,12 @@ class Linux(Sched):
         self.assertIn("systemctl --user is-enabled engram-bridge.timer", self.tools())
         os.environ["STUB_FAIL"] = "is-enabled"
         self.assertEqual(status(), "warn")
+
+    def test_control_characters_are_refused_and_nothing_is_written(self):
+        self.check_control_characters_refused()
+
+    def test_spaces_and_quotes_in_values_still_install(self):
+        self.check_spaces_and_quotes_still_install()
 
 
 class Common(Sched):

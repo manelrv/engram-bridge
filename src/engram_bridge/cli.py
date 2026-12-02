@@ -16,8 +16,14 @@ def _abs_store(value):
     return value if value.startswith("~") else os.path.abspath(value)
 
 
+_usage_json = False  # set by main(): under --json a usage error is the contract envelope, not argparse text
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
+        if _usage_json:
+            print(json.dumps({"contract": CONTRACT, "ok": False, "error": message}))
+            self.exit(2)
         self.print_usage(sys.stderr)
         self.exit(2, "%s: error: %s\n" % (self.prog, message))
 
@@ -350,6 +356,9 @@ COMMANDS = {"init": cmd_init, "list": cmd_list, "add": cmd_add, "remove": cmd_re
 
 
 def main(argv=None):
+    global _usage_json
+    given = sys.argv[1:] if argv is None else list(argv)
+    _usage_json = "--json" in given[:given.index("--")] if "--" in given else "--json" in given
     args = build_parser().parse_args(argv)
     args.json = getattr(args, "json", False)
     args.config = getattr(args, "config", None)

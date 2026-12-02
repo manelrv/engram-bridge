@@ -77,7 +77,8 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 - A wrong or revoked token at `run` is a runtime authentication failure reported by the server: exit `1`, nothing
   pushed (the project fails with the server's error). `doctor`'s `target.token` probe detects it beforehand.
 - `doctor` exits `1` when any check is `fail`, `2` when the configuration itself is invalid, otherwise `0`.
-- Under `--json`, every error still prints one JSON document on stdout: `{"contract": 1, "ok": false, "error": "…"}`.
+- Under `--json`, every error still prints one JSON document on stdout: `{"contract": 1, "ok": false, "error": "…"}`,
+  including usage errors (exit `2`, nothing on stderr). Without `--json`, usage errors keep argparse's text on stderr.
 
 ### JSON shapes
 
@@ -122,7 +123,7 @@ loaded/enabled, `warn` otherwise (including unsupported platforms).
 ```
 `--dry-run` adds `"dry_run": true` and writes nothing. Unit files never contain tokens; they set `PATH` (engram's
 directory first) and, when set, `ENGRAM_BRIDGE_CONFIG` and `ENGRAM_BRIDGE_ENGRAM_BIN`. On Linux the units live in
-`${XDG_CONFIG_HOME:-~/.config}/systemd/user/`. Unsupported platforms exit `2`.
+`${XDG_CONFIG_HOME:-~/.config}/systemd/user/`. A path or environment value containing a control character (line break, tab, …) is refused (exit `2`, nothing written). Unsupported platforms exit `2`.
 
 `doctor`:
 ```json

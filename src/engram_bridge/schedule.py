@@ -4,6 +4,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 from .errors import BridgeError, ConfigError
 
@@ -77,9 +78,16 @@ def _q(value):
     return '"%s"' % v
 
 
+def _refuse_control_characters(values):
+    for v in values:
+        if any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in v):
+            raise ConfigError("refusing to write a unit file: %r contains a control character" % v)
+
+
 def render(plat, exe, interval, env):
     """Return {path: file bytes}."""
     files = paths(plat)
+    _refuse_control_characters([exe, _home(), *files, *env.keys(), *env.values()])
     if plat == "darwin":
         log = os.path.join(_home(), "Library", "Logs", "engram-bridge.log")
         doc = {"Label": LABEL, "ProgramArguments": [exe, "run"], "StartInterval": interval * 60,
