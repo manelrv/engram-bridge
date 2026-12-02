@@ -80,7 +80,15 @@ const objects = (v) => (Array.isArray(v) ? v : []).filter((x) => x !== null && t
 // Nested v1 data: valid target names, project names (strings, or objects with a `name` in status).
 const validTargets = (targets, objectsProjects) => Array.isArray(targets) && targets.every((t) =>
   t !== null && typeof t === "object" && typeof t.name === "string" && TARGET_RE.test(t.name) && Array.isArray(t.projects)
-  && t.projects.every((p) => { const n = objectsProjects ? p?.name : p; return typeof n === "string" && PROJECT_RE.test(n); }));
+  && t.projects.every((p) => { const n = objectsProjects ? p?.name : p; return typeof n === "string" && PROJECT_RE.test(n) && (!objectsProjects || validLastRun(p.last_run)); }));
+
+// v1 run record (status `last_run` and `run` results): `ok` is a boolean; the other fields, when present, keep their documented type.
+const optional = (v, type) => v == null || typeof v === type;
+const validRecord = (r) => typeof r.ok === "boolean"
+  && ["imported", "updated", "skipped"].every((k) => optional(r[k], "number"))
+  && optional(r.pending_remirror, "boolean") && optional(r.error, "string");
+const validLastRun = (lr) => lr === null || lr === undefined
+  || (typeof lr === "object" && validRecord(lr) && optional(lr.time, "string"));
 
 const lastRunText = (lr) => lr == null ? "never"
   : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}`;
@@ -134,11 +142,11 @@ async function sync(parsed, ctx) {
   const r = await runEngine(argv, RUN_TIMEOUT_MS);
   const results = r.json?.results;
   if (!Array.isArray(results)) return ctx.ui.notify(engineError(r, "sync"), "error");
-  if (!results.every((x) => x !== null && typeof x === "object" && typeof x.target === "string" && typeof x.project === "string")) {
+  if (!results.every((x) => x !== null && typeof x === "object" && typeof x.target === "string" && typeof x.project === "string" && validRecord(x))) {
     return ctx.ui.notify("engram-bridge sync returned an unexpected result", "error");
   }
   if (results.length === 0) return ctx.ui.notify("Nothing to sync (no routed projects matched).", r.code === 0 ? "info" : "error");
-  const lines = results.map((x) => x.ok
+  const lines = results.map((x) => x.ok === true
     ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)`
     : `${x.target}/${x.project}: FAILED${x.pending_remirror ? " (remirror pending)" : ""} — ${clean(x.error) || "unknown error"}`);
   const prefix = r.code === 0 ? "Sync ok" : r.code === 3 ? "Sync refused (safety check)" : "Sync finished with failures";

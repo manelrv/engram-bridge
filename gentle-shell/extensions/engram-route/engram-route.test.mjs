@@ -537,3 +537,32 @@ test("root package.json is a valid Pi package manifest", () => {
   assert.equal(pkg.dependencies, undefined);
   assert.ok(existsSync(new URL(pkg.pi.extensions[0], root)));
 });
+
+test("rejects a numeric v1 status timestamp and non-boolean sync outcome", async () => {
+  const cases = [
+    ["--project alpha", "status", {
+      targets: [{ name: "personal", projects: [
+        { ...STATUS.targets[0].projects[0], last_run: {
+          ...STATUS.targets[0].projects[0].last_run, time: 7,
+        } },
+      ] }],
+    }],
+    ["sync --project alpha", "sync", {
+      ok: true, results: [{ target: "personal", project: "alpha", ok: 1,
+        imported: 1, updated: 0, skipped: 0, remirrored: false,
+        pending_remirror: false, error: null }],
+    }],
+  ];
+  for (const [args, what, reply] of cases) {
+    const e = env({ [what === "sync" ? "run" : what]: {
+      stdout: { contract: 1, ...reply },
+    } });
+    try {
+      const { cmd, notes, ctx } = load();
+      await cmd.handler(args, ctx());
+      assert.deepEqual(notes, [
+        { l: "error", m: `engram-bridge ${what} returned an unexpected result` },
+      ]);
+    } finally { e.done(); }
+  }
+});
