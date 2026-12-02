@@ -2,7 +2,7 @@
 import os
 import shutil
 
-from . import bridge
+from . import bridge, schedule
 from . import config as cfgmod
 from . import engram as eg
 from . import tokens
@@ -93,4 +93,5 @@ def run(cfg_path):
             add("target.enrollment", t.name, "fail", "; ".join(problems))
         else:
             add("target.enrollment", t.name, "ok", "%d project(s) checked" % len(t.projects))
+    add("schedule.installed", None, *schedule.check())
     return checks, True

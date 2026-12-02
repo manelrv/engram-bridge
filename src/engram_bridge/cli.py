@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from . import CONTRACT, __version__, bridge, doctor
+from . import CONTRACT, __version__, bridge, doctor, schedule
 from . import config as cfgmod
 from . import engram as eg
 from . import tokens
@@ -66,8 +66,28 @@ def build_parser():
     c.add_argument("--dry-run", action="store_true")
     cmd("status", "last result per project")
     cmd("doctor", "environment checks")
+    c = cmd("install-schedule", "install the launchd agent (macOS) or systemd user timer (Linux)")
+    c.add_argument("--interval", type=_interval, default=schedule.DEFAULT_INTERVAL, metavar="MINUTES",
+                   help="minutes between runs (%d-%d, default %d)" % (schedule.MIN_INTERVAL, schedule.MAX_INTERVAL,
+                                                                       schedule.DEFAULT_INTERVAL))
+    c.add_argument("--dry-run", action="store_true", help="print the files and commands without applying them")
+    c = cmd("uninstall-schedule", "remove the scheduled run")
+    c.add_argument("--dry-run", action="store_true", help="print the files and commands without applying them")
+    c = cmd("project", "the Engram project for a directory, as Engram resolves it, and its target")
+    c.add_argument("--cwd", metavar="DIR", help="directory (default: current directory)")
     cmd("version", "tool version and supported Engram range")
     return p
+
+
+def _interval(value):
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("invalid minutes %r" % value)
+    if not schedule.MIN_INTERVAL <= n <= schedule.MAX_INTERVAL:
+        raise argparse.ArgumentTypeError("interval must be between %d and %d minutes"
+                                         % (schedule.MIN_INTERVAL, schedule.MAX_INTERVAL))
+    return n
 
 
 class Out:
@@ -232,6 +252,67 @@ def cmd_doctor(args, out):
     return 0 if ok else (1 if valid else 2)
 
 
+def _schedule_out(args, out, plat, files, cmds, done, contents=None):
+    doc = {"ok": True, "platform": plat, "files": files, "commands": [" ".join(c) for c in cmds]}
+    if args.dry_run:
+        doc["dry_run"] = True
+    lines = []
+    if args.dry_run:
+        for path, data in (contents or {}).items():
+            lines.append("# %s\n%s" % (path, data.decode()))
+        if contents is None:
+            lines += ["# would remove %s" % f for f in files]
+        lines += ["# would run: %s" % c for c in doc["commands"]]
+    out.emit(doc, "\n".join(lines) if args.dry_run else done)
+
+
+def cmd_install_schedule(args, out):
+    plat, files, cmds, contents = schedule.install(args.interval, args.config, args.dry_run)
+    _schedule_out(args, out, plat, files, cmds, "installed %s (every %d min)" % (", ".join(files), args.interval),
+                  contents)
+    return 0
+
+
+def cmd_uninstall_schedule(args, out):
+    plat, files, cmds = schedule.uninstall(args.dry_run)
+    _schedule_out(args, out, plat, files, cmds, "removed %s" % ", ".join(files))
+    return 0
+
+
+def _parse_resolve(text):
+    candidates = [text.strip()] + [l.strip() for l in text.splitlines() if l.strip().startswith("{")]
+    for c in candidates:
+        try:
+            doc = json.loads(c)
+        except ValueError:
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("candidate"), dict):
+            return doc
+    raise ConfigError("engram projects alias resolve returned no usable JSON")
+
+
+def cmd_project(args, out):
+    cfg = _load(args)
+    cwd = os.path.abspath(os.path.expanduser(args.cwd or os.getcwd()))
+    try:
+        text = bridge.make_engram(cfg).run(cfg.source, ["projects", "alias", "resolve", "--cwd", cwd])
+    except BridgeError as ex:
+        raise ConfigError(str(ex))
+    doc = _parse_resolve(text)
+    source, directory, project = doc["candidate"].get("source"), doc["candidate"].get("directory"), doc.get("project")
+    if not isinstance(source, str) or not isinstance(directory, str) or not isinstance(project, str):
+        raise ConfigError("engram projects alias resolve: unexpected JSON shape")
+    if source == "unknown":
+        raise ConfigError("Engram cannot resolve a project for %s" % cwd)
+    if not cfgmod.PROJECT_RE.match(project):
+        raise ConfigError("engram resolved an invalid project name %r" % project)
+    owner = cfg.owner(project)
+    out.emit({"project": project, "source": source, "directory": directory,
+              "target": owner.name if owner else None},
+             "%s -> %s" % (project, owner.name if owner else "not routed"))
+    return 0
+
+
 def cmd_version(args, out):
     out.emit({"version": __version__, "supported_engram": eg.SUPPORTED}, "engram-bridge %s (supported Engram %s)"
              % (__version__, eg.SUPPORTED))
@@ -239,7 +320,9 @@ def cmd_version(args, out):
 
 
 COMMANDS = {"init": cmd_init, "list": cmd_list, "add": cmd_add, "remove": cmd_remove, "run": cmd_run,
-            "status": cmd_status, "doctor": cmd_doctor, "version": cmd_version}
+            "status": cmd_status, "doctor": cmd_doctor, "version": cmd_version,
+            "install-schedule": cmd_install_schedule, "uninstall-schedule": cmd_uninstall_schedule,
+            "project": cmd_project}
 
 
 def main(argv=None):

@@ -26,9 +26,9 @@ class Doctor(Base):
         ids = {c["id"] for c in doc["checks"]}
         self.assertEqual(ids, {"engram.binary", "engram.version", "config.valid", "source.store",
                                "target.store", "target.server", "target.server_version",
-                               "target.token", "target.enrollment"})
-        self.assertNotIn("schedule.installed", ids)
-        self.assertEqual({c["status"] for c in doc["checks"]}, {"ok"})
+                               "target.token", "target.enrollment", "schedule.installed"})
+        self.assertEqual({c["status"] for c in doc["checks"] if c["id"] != "schedule.installed"}, {"ok"})
+        self.assertIn(by[("schedule.installed", None)]["status"], ("ok", "warn"))
         self.assertIn("engram 3.7.2 (supported >=3.7,<4)", by[("engram.version", None)]["message"])
 
     def test_human_output(self):
