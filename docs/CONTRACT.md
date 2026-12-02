@@ -146,9 +146,10 @@ directory first) and, when set, `ENGRAM_BRIDGE_CONFIG` and `ENGRAM_BRIDGE_ENGRAM
 - Engram's own `Versions:` line of `engram cloud status` describes the *local* daemon, not the cloud server, so it is
   not used.
 
-Output from `engram` that is not valid UTF-8: in the version check and the source/target status checks, which run before
-any write, it is a safety refusal (exit `3`). Once a write has started (import, sync, remirror, enroll output) it is a
-failure to run that step: `run` and `add` exit `1` and write nothing further; `project` exits `2`. `run` records the
+Output from `engram` that is not valid UTF-8: in the version check and in every status check (source enrollment and
+the target `Server:` check, including the recheck before sync and remirror) it is a safety refusal (exit `3`), like any
+other failed check, and nothing further is written. In the output of a write command itself (export, import, sync,
+remirror, enroll) it is a failure of that step: `run` and `add` exit `1` and write nothing further; `project` exits `2`. `run` records the
 refused or failed result in `state.json` as for any other failure.
 
 Errors and diagnostics never contain token values (redaction happens before any truncation).

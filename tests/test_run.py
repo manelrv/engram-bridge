@@ -419,6 +419,19 @@ class Run(Base):
         with open(self.cfg, "rb") as f:
             self.assertEqual(f.read(), before)
 
+    def test_bad_utf8_in_status_recheck_after_import_refuses_before_sync(self):
+        key = "tA cloud status"
+        good = "Server: https://a.example\n"
+        self.set_raw(key, good.encode() + b"Server source: cloud.json\xff\n")
+        self.canned[key] = [{"out": good}, {"out": good}, self.canned[key]]
+        self.set("tA import", "1 imported, 1 updated, 0 skipped\n")
+        rc, doc, err = self.cli_json("run", "--target", "alpha")
+        self.assertEqual((rc, doc["ok"], err), (3, False, ""))
+        ops = [call["argv"][0] for call in self.calls("tA")]
+        self.assertIn("import", ops)
+        self.assertNotIn("sync", ops)
+        self.assertFalse(self.state()["targets"]["alpha"]["a"]["ok"])
+
     def test_stderr_lines_are_not_glued_to_unterminated_stdout(self):
         out = "Cloud status: configured\nServer: %s\nServer source: cloud.json" % self.SERVERS["tA"]
         self.set("tA cloud status", out, err="Server:https://wrong.example\n")
