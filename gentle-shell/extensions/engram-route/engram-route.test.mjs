@@ -227,6 +227,29 @@ test("project exit 2 keeps the --project hint without trusting incompatible JSON
   } finally { e.done(); }
 });
 
+test("exit 0 without a verifiable reply never confirms a mutation", async () => {
+  for (const stdout of ["", "not json", { ok: true }]) {
+    const e = env({ add: { stdout }, remove: { stdout } });
+    try {
+      const { cmd, notes, ctx } = load();
+      await cmd.handler("add personal --project alpha", ctx());
+      await cmd.handler("remove --project alpha", ctx());
+      assert.deepEqual(e.allCalls(), [["add", "alpha", "--target", "personal", "--json"], ["remove", "alpha", "--json"]]);
+      assert.deepEqual(notes.map(({ l }) => l), ["error", "error"]);
+      for (const { m } of notes) assert.match(m, /no verifiable result/);
+    } finally { e.done(); }
+  }
+});
+
+test("unverified replies keep the exit-code meaning without showing their text", async () => {
+  const e = env({ add: { code: 3, stdout: { contract: 99, error: "untrusted detail" } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add personal --project alpha", ctx());
+    assert.deepEqual(notes, [{ l: "error", m: "engram-bridge refused add (safety check, nothing pushed) (unsupported JSON contract, expected v1; result not verified)" }]);
+  } finally { e.done(); }
+});
+
 test("unsupported contracts are not rendered as trusted data or mutation success", async () => {
   const incompatible = { contract: 99, ok: true, targets: LIST.targets };
   const e = env({ list: { stdout: incompatible }, add: { stdout: incompatible } });

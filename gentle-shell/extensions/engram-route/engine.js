@@ -2,6 +2,7 @@
 // argv (never a shell), --json on stdout, exit codes 0/1/2/3.
 import { execFile } from "node:child_process";
 
+export const SUPPORTED_CONTRACT = 1;
 export const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const TARGET_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
@@ -21,7 +22,7 @@ export function runEngine(args, timeoutMs) {
       let unsupportedContract = false;
       try {
         const doc = JSON.parse(stdout);
-        if (doc?.contract === 1) json = doc;
+        if (doc?.contract === SUPPORTED_CONTRACT) json = doc;
         else unsupportedContract = true;
       } catch { /* not JSON */ }
       const missing = !!err && (err.code === "ENOENT" || err.code === "EACCES");

@@ -44,7 +44,9 @@ the package asks you to use `--project <name>`. Names must match `^[A-Za-z0-9][A
 `^[a-z0-9][a-z0-9_-]{0,31}$`; invalid values never reach a mutating command.
 
 The package only consumes JSON with `contract: 1`. An unsupported project response stops the command before mutation.
-An unsupported response to an operation already sent is not confirmation of success.
+An operation already sent is confirmed only by a `contract: 1` reply: an empty, malformed or other-version reply is
+reported as not verified, never as success. Error messages keep the meaning of the exit code and never show text from an
+unverified reply.
 
 ### Failure notice at session start
 

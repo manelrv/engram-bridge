@@ -1,5 +1,5 @@
 // /engram-route: manage engram-bridge routing from Gentle Shell (Pi). No model calls, no tokens.
-import { runEngine, PROJECT_RE, TARGET_RE } from "./engine.js";
+import { runEngine, PROJECT_RE, TARGET_RE, SUPPORTED_CONTRACT } from "./engine.js";
 
 const QUERY_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 15 * 60_000;
@@ -62,13 +62,16 @@ async function resolveProject(parsed, ctx) {
 function engineError(r, what) {
   if (r.missing) return NOT_INSTALLED;
   if (r.timedOut) return `engram-bridge ${what} timed out.`;
-  if (r.unsupportedContract) return `engram-bridge ${what} returned an unsupported JSON contract (expected v1); result not verified.`;
   const detail = clean(r.json?.error);
   const base = r.code === 3 ? `engram-bridge refused ${what} (safety check, nothing pushed)`
     : r.code === 2 ? `engram-bridge ${what}: usage or configuration error (run 'engram-bridge doctor')`
     : r.code === 1 ? `engram-bridge ${what} failed`
+    : r.code === 0 ? `engram-bridge ${what} returned no verifiable result`
     : `engram-bridge ${what} failed (exit ${r.code ?? "?"})`;
-  return detail ? `${base}: ${detail}` : base;
+  // The exit code is trusted; text from a reply with another contract version is not.
+  const note = r.unsupportedContract
+    ? ` (unsupported JSON contract, expected v${SUPPORTED_CONTRACT}; result not verified)` : "";
+  return detail ? `${base}${note}: ${detail}` : `${base}${note}`;
 }
 
 const lastRunText = (lr) => lr == null ? "never"
@@ -107,7 +110,7 @@ async function showStatus(parsed, ctx) {
 
 async function mutate(verb, argv, okMessage, ctx) {
   const r = await runEngine(argv, QUERY_TIMEOUT_MS);
-  if (r.code === 0 && !r.unsupportedContract) ctx.ui.notify(okMessage, "info");
+  if (r.code === 0 && r.json) ctx.ui.notify(okMessage, "info");
   else ctx.ui.notify(engineError(r, verb), "error");
 }
 
