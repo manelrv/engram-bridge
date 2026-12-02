@@ -38,8 +38,8 @@ State (last results, pending remirrors): `state.json` next to the config file. M
   and, when they exist, distinct filesystem identities (including case aliases on case-insensitive filesystems).
 - `server`: `https://` URL (or `http://127.0.0.1…`/`http://localhost…` for token-less labs). Engram refuses to send a
   bearer token over plain `http://`, even to localhost, so a target with a `token` and an `http://` server is a
-  configuration error (exit `2`). The target store's `engram cloud status` must report exactly one `Server:` line
-  equal to this value before any push or enroll.
+  configuration error (exit `2`). The target store's `engram cloud status`, run without the token, must report
+  exactly one `Server:` line equal to this value immediately before every write (import, sync, remirror, enroll).
 - `token` (one of):
   - `{"keychain": {"service": "...", "account": "..."}}` — macOS Keychain generic password (`account` defaults to `$USER`).
   - `{"secret_tool": {"attributes": {"service": "engram-bridge", "target": "personal"}}}` — Linux Secret Service.

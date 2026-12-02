@@ -96,7 +96,7 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - A target's token reaches only calls on that target's store. Never the source, never another target.
 - The source store is used only for `export`, enrollment status and project resolution.
 - Source and target stores must be different directories. Both canonical paths and existing directory identities are checked.
-- Before any push or enroll, the target store must report **exactly one** `Server:` line equal to the configured server.
+- Immediately before every write (import, sync, remirror, enroll), the target store must report **exactly one** `Server:` line equal to the configured server. This check runs without the token.
 - A project already enrolled in the source store's cloud is refused; if that cannot be determined, it is refused too (fail closed).
 - Tokens are redacted from every error, diagnostic and state entry **before** truncation.
 - Project names are validated against `^[A-Za-z0-9][A-Za-z0-9._-]*$`, including hand-edited configs.

@@ -31,6 +31,13 @@ for k in canned:
     if key.startswith(k) and (best is None or len(k) > len(best)):
         best = k
 r = canned.get(best, {"out": "", "rc": 0})
+if isinstance(r, list):  # a sequence: one reply per call, the last one repeats
+    cp = os.path.join(d, "counters.json")
+    counters = json.load(open(cp)) if os.path.exists(cp) else {}
+    i = counters.get(best, 0)
+    counters[best] = i + 1
+    json.dump(counters, open(cp, "w"))
+    r = r[min(i, len(r) - 1)]
 sys.stdout.write(r.get("out", ""))
 sys.exit(r.get("rc", 0))
 '''
@@ -108,6 +115,11 @@ class Base(unittest.TestCase):
 
     def set(self, key, out="", rc=0):
         self.canned[key] = {"out": out, "rc": rc}
+        with open(os.path.join(self.stub, "canned.json"), "w") as f:
+            json.dump(self.canned, f)
+
+    def set_seq(self, key, outs):
+        self.canned[key] = [{"out": o, "rc": 0} for o in outs]
         with open(os.path.join(self.stub, "canned.json"), "w") as f:
             json.dump(self.canned, f)
 

@@ -60,10 +60,11 @@ def last_run(state, target, project):
             "error": eg.redact(entry["error"])[:ERROR_LIMIT] if entry.get("error") else None}
 
 
-def check_server(eng, target, token):
-    """Guard: the target store must report exactly one Server line equal to the configured server."""
+def check_server(eng, target):
+    """Guard before every write: the target store must report exactly one Server line equal to the configured
+    server. Runs without the token, so nothing is sent before the destination is known."""
     try:
-        server = eg.parse_server(eng.run(target.store, ["cloud", "status"], token))
+        server = eg.redact(eg.parse_server(eng.run(target.store, ["cloud", "status"])))
     except BridgeError as ex:
         raise SafetyError("cannot verify the server of target %s: %s" % (target.name, ex))
     if server != target.server:
@@ -89,6 +90,7 @@ def bridge_project(eng, cfg, target, token, r, tmp):
     ensure_not_source_enrolled(eng, cfg, p)
     path = os.path.join(tmp, p + ".json")
     eng.run(cfg.source, ["export", path, "--project", p])
+    check_server(eng, target)
     out = eng.run(target.store, ["import", path], token)
     try:
         r.imported, r.updated, r.skipped = eg.parse_import(out)
@@ -96,8 +98,10 @@ def bridge_project(eng, cfg, target, token, r, tmp):
         raise BridgeError("cannot parse import output (%s): %s" % (ex, eg.redact(out.strip(), [token])[-200:]))
     if r.updated > 0:
         r.pending_remirror = True
+    check_server(eng, target)
     eng.run(target.store, ["sync", "--cloud", "--project", p], token)
     if r.pending_remirror:
+        check_server(eng, target)
         eng.run(target.store, ["cloud", "upgrade", "remirror", "--project", p], token)
         r.pending_remirror = False
         r.remirrored = True
@@ -125,7 +129,6 @@ def run(cfg, eng, target=None, project=None, dry_run=False):
             owed = {p: bool(state["targets"].get(t.name, {}).get(p, {}).get("pending_remirror")) for p in projects}
             try:
                 token = tokens.resolve(t.token, eng.extra_strip)
-                check_server(eng, t, token)
             except SafetyError as ex:
                 results += [Result(t.name, p, False, pending_remirror=owed[p], error=str(ex)[:ERROR_LIMIT],
                                    refused=True) for p in projects]

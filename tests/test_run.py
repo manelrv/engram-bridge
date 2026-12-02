@@ -29,8 +29,8 @@ class Run(Base):
                                   "remirrored", "pending_remirror", "error"})
         self.assertEqual((r["imported"], r["updated"], r["skipped"]), (3, 0, 1))
         self.assertEqual([a[0] for a in self.argvs("src")], ["cloud", "export", "cloud", "export"])
-        self.assertEqual([a[0] for a in self.argvs("tA")], ["cloud", "import", "sync"])
-        self.assertEqual(self.calls("tA")[2]["argv"], ["sync", "--cloud", "--project", "a"])
+        self.assertEqual([a[0] for a in self.argvs("tA")], ["cloud", "import", "cloud", "sync"])
+        self.assertEqual(self.calls("tA")[3]["argv"], ["sync", "--cloud", "--project", "a"])
         self.assertEqual(self.calls("src")[1]["argv"][2:], ["--project", "a"])
         self.assertEqual(self.calls("src")[0]["argv"], ["cloud", "status", "--project", "a"])
         self.assertNotIn(["cloud", "upgrade", "remirror"], self.argvs("tA"))
@@ -89,8 +89,9 @@ class Run(Base):
     def test_target_tokens_never_cross(self):
         self.cli("run")
         self.assertTrue(self.calls("tA") and self.calls("tB"))
-        self.assertEqual({r["token"] for r in self.calls("tA")}, {"env-token-A"})
-        self.assertEqual({r["token"] for r in self.calls("tB")}, {"env-token-B"})
+        writes = lambda kind: [r for r in self.calls(kind) if r["argv"][:2] != ["cloud", "status"]]
+        self.assertEqual({r["token"] for r in writes("tA")}, {"env-token-A"})
+        self.assertEqual({r["token"] for r in writes("tB")}, {"env-token-B"})
         self.assertEqual({r["token"] for r in self.calls("src")}, {None})
         for r in self.log():
             for k in ("ENGRAM_BRIDGE_TOKEN_A", "ENGRAM_BRIDGE_TOKEN_B", "ENGRAM_URL", "ENGRAM_CLOUD_SERVER",
@@ -254,7 +255,8 @@ class Run(Base):
         for r in self.log():
             with self.subTest(argv=r["argv"], kind=r["kind"]):
                 self.assertEqual([k for k in r["env_keys"] if k.startswith("ENGRAM_") and k not in own], [])
-                self.assertEqual(r["token"] is not None, r["kind"] in ("tA", "tB"))
+                self.assertEqual(r["token"] is not None,
+                                 r["kind"] in ("tA", "tB") and r["argv"][:2] != ["cloud", "status"])
 
     def test_secret_helper_gets_no_other_token_or_engram_controls(self):
         helper = os.path.join(self.tmp, "bin")
@@ -276,7 +278,33 @@ class Run(Base):
             keys = json.load(f)
         self.assertNotIn("PLAIN_TOKEN_B", keys)
         self.assertEqual([k for k in keys if k.startswith("ENGRAM_")], [])
-        self.assertEqual({r["token"] for r in self.calls("tA")}, {"keychain-token-A"})
+        self.assertEqual({r["token"] for r in self.calls("tA") if r["argv"][:2] != ["cloud", "status"]},
+                         {"keychain-token-A"})
+
+    def steps(self, kind):
+        return [r["argv"][1] if r["argv"][0] == "cloud" else r["argv"][0] for r in self.calls(kind)]
+
+    def test_target_status_checks_never_carry_the_token(self):
+        self.assertEqual(self.cli_json("run")[0], 0)
+        for kind in ("tA", "tB"):
+            for r in self.calls(kind):
+                with self.subTest(kind=kind, argv=r["argv"]):
+                    self.assertEqual(r["token"] is None, r["argv"][:2] == ["cloud", "status"])
+
+    def test_server_is_rechecked_before_every_target_write(self):
+        self.set("tA import", "0 imported, 1 updated, 0 skipped\n")
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual((rc, doc["results"][0]["remirrored"]), (0, True))
+        self.assertEqual(self.steps("tA"), ["status", "import", "status", "sync", "status", "upgrade"])
+
+    def test_store_reconfigured_mid_run_stops_before_the_next_write(self):
+        self.set_seq("tA cloud status", [status_out(self.SERVERS["tA"], True), status_out("https://other.example", True)])
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 3)
+        r = doc["results"][0]
+        self.assertEqual((r["ok"], r["imported"]), (False, 3))
+        self.assertIn("https://other.example", r["error"])
+        self.assertEqual(self.steps("tA"), ["status", "import", "status"])
 
     def test_doctor_with_invalid_config_still_hides_token_variables(self):
         self.write_config([dict(self.target("alpha", "tA", ["a"]), store=self.src),

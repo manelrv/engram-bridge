@@ -24,3 +24,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `run` rejects explicitly empty target and project selectors instead of treating them as omitted.
 - Store validation refuses filesystem aliases that canonical paths alone cannot detect.
 - Every inherited `ENGRAM_*` variable (not only six known ones) is removed before calling `engram`, and secret helpers no longer inherit `ENGRAM_*` variables or other targets' token variables.
+- The target server is checked without the token and again immediately before every write, so a store reconfigured during a run stops before the next write.

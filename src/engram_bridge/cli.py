@@ -160,7 +160,7 @@ def cmd_target_add(args, out):
             eng.run(new.store, ["cloud", "config", "--server", new.server])
         except BridgeError as ex:
             raise SafetyError("cannot configure the cloud of target %s: %s" % (new.name, ex))
-        bridge.check_server(eng, new, None)
+        bridge.check_server(eng, new)
     _write(cfg.path, raw)
     out.emit({"ok": True}, "added target %s" % args.name)
     return 0
@@ -195,7 +195,7 @@ def cmd_add(args, out):
         return 0
     eng = bridge.make_engram(cfg)
     token = tokens.resolve(target.token, eng.extra_strip)
-    bridge.check_server(eng, target, token)
+    bridge.check_server(eng, target)
     bridge.ensure_not_source_enrolled(eng, cfg, args.project)
     eng.run(target.store, ["cloud", "enroll", args.project], token)
     raw = copy.deepcopy(cfg.raw)

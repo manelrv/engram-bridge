@@ -70,7 +70,7 @@ def run(cfg_path):
         engram_ok = have_bin and store_ok
         if engram_ok:
             try:
-                server = eg.parse_server(eng.run(t.store, ["cloud", "status"], token))
+                server = eg.parse_server(eng.run(t.store, ["cloud", "status"]))
                 if server == t.server:
                     add("target.server", t.name, "ok", server)
                 else:
@@ -96,7 +96,7 @@ def run(cfg_path):
         problems = []
         for p in t.projects:
             try:
-                if not eg.parse_enrollment(eng.run(t.store, ["cloud", "status", "--project", p], token)):
+                if not eg.parse_enrollment(eng.run(t.store, ["cloud", "status", "--project", p])):
                     problems.append("%s is not enrolled in the target store" % p)
                 if bridge.source_enrolled(eng, cfg, p):
                     problems.append("%s is enrolled in the source store's cloud" % p)
