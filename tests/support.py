@@ -84,6 +84,8 @@ class Base(unittest.TestCase):
             "ENGRAM_CLOUD_SERVER": "https://hostile.example", "ENGRAM_CLOUD_TOKEN": "hostile-token",
             "ENGRAM_URL": "http://127.0.0.1:7437", "ENGRAM_CLOUD_SYNC": "1", "ENGRAM_PORT": "7437",
             "ENGRAM_DATA_DIR": "/should/be/overridden",
+            # Never read the developer's real scheduled agent/timer (schedule.installed).
+            "HOME": os.path.join(self.tmp, "home"), "XDG_CONFIG_HOME": os.path.join(self.tmp, "home", ".config"),
         }
         p = mock.patch.dict(os.environ, env)
         p.start()
