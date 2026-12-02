@@ -349,6 +349,37 @@ class TokenStdin(Base):
         self.assertEqual(rc, 2)
         self.assertEqual(self.stored(), {"svc/alpha|tester": "tok-one"})
 
+    # F1: an interactive terminal would echo the token
+    def test_interactive_stdin_is_refused_before_anything_is_stored(self):
+        class Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        for src in (("--token-keychain", "svc/alpha"), ("--token-secret-tool", "k=v")):
+            with mock.patch("sys.stdin", Tty(TOKEN + "\n")):
+                rc, out, err = self.cli("target", "add", "alpha", "--store", self.stores["tA"], "--server",
+                                        self.SERVERS["tA"], *src, "--token-stdin")
+            self.assertEqual((rc, out), (2, ""))
+            self.assertIn("--token-stdin needs a piped token, not an interactive terminal", err)
+            self.assertNotIn(TOKEN, err)
+            self.assert_nothing_saved()
+        self.assertEqual(self.helper_calls(), [])
+        with mock.patch("sys.stdin", Tty(TOKEN + "\n")):
+            rc, out, _ = self.cli("target", "add", "alpha", "--store", self.stores["tA"], "--server",
+                                  self.SERVERS["tA"], "--token-keychain", "svc/alpha", "--token-stdin", "--json")
+        self.assertEqual(rc, 2)
+        self.assertEqual(json.loads(out), {"contract": 1, "ok": False,
+                                           "error": "--token-stdin needs a piped token, not an interactive terminal"})
+
+    # F3: secret-tool keeps only the last of a repeated key
+    def test_duplicate_secret_tool_keys_are_a_usage_error(self):
+        for extra in (("--token-stdin",), ()):
+            rc, out, err = self.add(TOKEN + "\n", "--token-secret-tool", "service=alpha", "service=beta", *extra)
+            self.assertEqual((rc, out), (2, ""), extra)
+            self.assertIn("duplicate attribute 'service'", err)
+            self.assert_nothing_saved()
+        self.assertEqual(self.helper_calls(), [])
+
     # preserve
     def test_without_the_flag_nothing_is_stored(self):
         self.assertEqual(self.add("ignored\n", "--token-keychain", "svc/alpha")[0], 0)

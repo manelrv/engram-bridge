@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import textwrap
 import unicodedata
 from contextlib import redirect_stderr, redirect_stdout
 from typing import NamedTuple
@@ -207,15 +208,34 @@ HELP = ("up/down move  s sync selected  S sync all  a add current dir project  A
 
 
 def wrap_help(width):
-    """HELP broken into lines that fit `width` columns, never inside a key label (labels are 2-space separated)."""
+    """HELP broken into lines that fit `width` columns. Labels are 2-space separated and wrap between words only
+    when a label is longer than a line."""
+    room = max(1, width - 1)
     lines, current = [], ""
     for item in HELP.split("  "):
-        if current and len(current) + 2 + len(item) > width - 1:
+        if len(item) > room:
+            if current:
+                lines.append(current)
+            *whole, current = textwrap.wrap(item, room)
+            lines += whole
+        elif current and len(current) + 2 + len(item) > room:
             lines.append(current)
             current = item
         else:
             current = current + "  " + item if current else item
     return lines + [current]
+
+
+def _put(scr, y, x, text, n, attr=0):
+    """addnstr clipped to the screen. Never raises: a too-small or just-resized terminal must not crash the panel."""
+    import curses
+    h, w = scr.getmaxyx()
+    if not (0 <= y < h and 0 <= x < w):
+        return
+    try:
+        scr.addnstr(y, x, text, max(0, min(n, w - x - (1 if y == h - 1 else 0))), attr)
+    except curses.error:
+        pass
 
 
 def _message_row(scr):
@@ -226,7 +246,7 @@ def _message_row(scr):
 def _prompt(scr, curses, label, mask=False):
     """One line of input at the bottom; Esc cancels (returns None). A masked value is never echoed."""
     h, w = scr.getmaxyx()
-    row = _message_row(scr)
+    row = max(0, _message_row(scr))
     value, pending = "", b""
     curses.curs_set(1)
     try:
@@ -234,7 +254,7 @@ def _prompt(scr, curses, label, mask=False):
             shown = "*" * len(value) if mask else value
             scr.move(row, 0)
             scr.clrtoeol()
-            scr.addnstr(row, 0, "%s: %s" % (label, shown), w - 1)
+            _put(scr, row, 0, "%s: %s" % (label, shown), w - 1)
             scr.refresh()
             ch = scr.getch()  # get_wch is missing on non-wide curses builds (macOS system Python)
             if ch in (10, 13, curses.KEY_ENTER):
@@ -263,9 +283,9 @@ def _show(scr, curses, title, lines):
     while True:
         h, w = scr.getmaxyx()
         scr.erase()
-        scr.addnstr(0, 0, title + "  (up/down scroll, q back)", w - 1, curses.A_BOLD)
+        _put(scr, 0, 0, title + "  (up/down scroll, q back)", w - 1, curses.A_BOLD)
         for i, line in enumerate(lines[top:top + h - 2]):
-            scr.addnstr(i + 1, 0, line, w - 1)
+            _put(scr, i + 1, 0, line, w - 1)
         scr.refresh()
         key = scr.getch()
         if key in (ord("q"), 27):
@@ -326,18 +346,24 @@ def _loop(scr, curses, model):
         cursor = min(cursor, max(0, len(rows) - 1))
         h, w = scr.getmaxyx()
         scr.erase()
-        scr.addnstr(0, 0, "engram-bridge  config: %s" % model.config_in_use(), w - 1, curses.A_BOLD)
+        _put(scr, 0, 0, "engram-bridge  config: %s" % model.config_in_use(), w - 1, curses.A_BOLD)
         if model.error:
-            scr.addnstr(2, 0, "error: %s" % model.error, w - 1)
+            _put(scr, 2, 0, "error: %s" % model.error, w - 1)
         footer = wrap_help(w)
-        room = max(1, h - 4 - len(footer))  # list rows: below the header, above the message and footer
+        room = h - 4 - len(footer)  # list rows: below the header, above the message and footer
+        if room < 1:
+            _put(scr, 0, 0, "terminal too small", w - 1)
+            scr.refresh()
+            if scr.getch() in (ord("q"), 27):
+                return
+            continue
         first = max(0, cursor - (room - 1))
         for i, row in enumerate(rows[first:first + room]):
             attr = curses.A_REVERSE if first + i == cursor else curses.A_BOLD if row.kind == "target" else 0
-            scr.addnstr(i + 2, 0, row.text, w - 1, attr)
-        scr.addnstr(h - 1 - len(footer), 0, clean(message), w - 1)
+            _put(scr, i + 2, 0, row.text, w - 1, attr)
+        _put(scr, h - 1 - len(footer), 0, clean(message), w - 1)
         for i, line in enumerate(footer):
-            scr.addnstr(h - len(footer) + i, 0, line, w - 1, curses.A_DIM)
+            _put(scr, h - len(footer) + i, 0, line, w - 1, curses.A_DIM)
         scr.refresh()
         key = scr.getch()
         row = rows[cursor] if rows else None
@@ -352,7 +378,7 @@ def _loop(scr, curses, model):
             message = "refreshed"
         elif key == ord("d"):
             message = "running doctor..."
-            scr.addnstr(_message_row(scr), 0, message.ljust(w - 1), w - 1)
+            _put(scr, _message_row(scr), 0, message.ljust(w - 1), w - 1)
             scr.refresh()
             _show(scr, curses, "doctor", model.doctor()[1])
         elif key == ord("l"):
@@ -368,7 +394,7 @@ def _loop(scr, curses, model):
 
 
 def _row_action(scr, curses, model, key, row):
-    scr.addnstr(_message_row(scr), 0, "working...".ljust(scr.getmaxyx()[1] - 1), scr.getmaxyx()[1] - 1)
+    _put(scr, _message_row(scr), 0, "working...".ljust(scr.getmaxyx()[1] - 1), scr.getmaxyx()[1] - 1)
     scr.refresh()
     if key == ord("S"):
         return model.sync()[1]

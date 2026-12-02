@@ -81,6 +81,12 @@ class Panel(ModelBase):
             self.assertEqual("  ".join(lines), tui.HELP)
         self.assertGreater(len(tui.wrap_help(60)), 1)
 
+    def test_footer_wraps_inside_a_label_and_loses_no_word(self):
+        for width in (12, 25, 40):
+            lines = tui.wrap_help(width)
+            self.assertTrue(all(len(l) <= width - 1 for l in lines), (width, lines))
+            self.assertEqual(" ".join(" ".join(lines).split()), " ".join(tui.HELP.split()))
+
     def test_pending_remirror_is_shown(self):
         self.set("tA import", "0 imported, 2 updated, 0 skipped\n")
         self.set("tA cloud upgrade remirror", "", rc=1, err="nope")
@@ -370,6 +376,27 @@ class CursesSmoke(Base):
                 self.assertIn(label, shown)
             os.write(master, b"q")
             self.read_until(master, b"\0", 2)
+            self.assertEqual(proc.wait(timeout=10), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+
+    def test_tiny_terminal_shows_a_message_and_quits_cleanly(self):
+        self.write_config([self.target("alpha", "tA", ["a"])])
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 24, 0, 0))
+        env = dict(os.environ, TERM="xterm", PYTHONPATH=os.path.join(ROOT, "src"))
+        proc = subprocess.Popen([sys.executable, "-m", "engram_bridge.cli", "tui"], stdin=slave, stdout=slave,
+                                stderr=slave, env=env, close_fds=True)
+        os.close(slave)
+        try:
+            shown = self.read_until(master, b"too small")
+            self.assertIn(b"too small", shown)
+            os.write(master, b"q")
+            shown += self.read_until(master, b"\0", 2)
+            self.assertNotIn(b"Traceback", shown)
             self.assertEqual(proc.wait(timeout=10), 0)
         finally:
             if proc.poll() is None:

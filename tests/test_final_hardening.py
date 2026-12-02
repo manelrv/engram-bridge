@@ -156,3 +156,12 @@ class FullMatchAndSelectors(Base):
                 rc, doc, _ = self.cli_json("run", *args)
                 self.assertEqual((rc, doc["ok"], doc["error"]), (2, False, args[0] + " may be given only once"))
                 self.assertEqual(self.log(), [])
+
+
+class GuideExitCodes(Base):
+    def test_guide_exit_3_matches_the_contract(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "docs", "guide.md")) as f:
+            row = next(l for l in f if "refused (exit 3)" in l)
+        self.assertNotIn("Nothing was pushed", row)
+        self.assertIn("next write", row)

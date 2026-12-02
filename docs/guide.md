@@ -78,7 +78,7 @@ Run `engram-bridge doctor` (add `--json` for scripts). Each line is `[status] ch
 | `invalid character '\x1f'` in a sync error | Server is older than the client (it cannot read the newer sync format). | Upgrade the server to the client's version. |
 | `target.enrollment` fail: `… is not enrolled in the target store` | Project listed but not enrolled in the target store. | `engram-bridge add PROJECT --target NAME`, or `ENGRAM_DATA_DIR=<target store> engram cloud enroll PROJECT`. |
 | `target.enrollment` fail: `… is enrolled in the source store's cloud` | The source store already replicates that project to its own cloud; bridging would duplicate it elsewhere. | Run `ENGRAM_DATA_DIR=<source store> engram cloud unenroll PROJECT` if that is intended, or `engram-bridge remove PROJECT`. |
-| `add` / `run` refused (exit 3) | A safety guard fired; the message names it. Nothing was pushed. | Fix the cause named in the message. |
+| `add` / `run` refused (exit 3) | A safety guard fired before that project's next write; the message names it. Earlier steps of the run may already have happened. | Fix the cause named in the message. |
 | `schedule.installed` warn | No launchd agent / systemd timer, or unsupported platform. | `engram-bridge install-schedule`. |
 | Pending remirror in `status` | An update needs a full re-push that failed. | Fix the error shown; the next run retries. |
 

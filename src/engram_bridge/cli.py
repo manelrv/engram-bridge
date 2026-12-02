@@ -180,6 +180,8 @@ def cmd_target_add(args, out):
         raise ConfigError("--token-stdin cannot be combined with --token-env")
     if args.token_stdin and not (args.token_keychain or args.token_secret_tool):
         raise ConfigError("--token-stdin requires --token-keychain or --token-secret-tool")
+    if args.token_stdin and sys.stdin.isatty():  # an interactive terminal would echo the token
+        raise ConfigError("--token-stdin needs a piped token, not an interactive terminal")
     if args.token_keychain:
         t["token"] = {"keychain": {"service": args.token_keychain}}
         if args.token_keychain_account:
@@ -192,6 +194,8 @@ def cmd_target_add(args, out):
             k, sep, v = kv.partition("=")
             if not sep or not k:
                 raise ConfigError("--token-secret-tool expects K=V pairs, got %r" % kv)
+            if k in attrs:  # secret-tool would silently keep only the last value
+                raise ConfigError("--token-secret-tool: duplicate attribute %r" % k)
             attrs[k] = v
         t["token"] = {"secret_tool": {"attributes": attrs}}
     raw["targets"].append(t)
@@ -401,8 +405,8 @@ def _log_tokens(args):
     try:
         cfg = _load(args)
         extra = bridge.make_engram(cfg).extra_strip
-    except Exception:
-        return found, ()
+    except Exception:  # still hide the token variables a broken config names, as doctor does
+        return found, tuple(cfgmod.token_env_names(cfgmod.config_path(getattr(args, "config", None))))
     for t in cfg.targets:
         try:
             found.append(tokens.resolve(t.token, extra))

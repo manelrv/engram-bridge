@@ -1,3 +1,4 @@
+import json
 import os
 from unittest import mock
 
@@ -40,6 +41,20 @@ class Log(Base):
             rc, doc, err = self.cli_json("log")
         self.assertEqual((rc, err), (1, ""))
         self.assertEqual(doc["error"], "journalctl exited 7: retry [REDACTED]")
+
+    def test_linux_journal_scrubs_token_env_even_with_an_invalid_config(self):
+        os.makedirs(self.cfgdir, exist_ok=True)
+        with open(self.cfg, "w") as f:  # invalid: unsupported version, but it still names the token variable
+            json.dump({"version": 99, "source": {"store": self.src}, "targets": [self.target("alpha", "tA", [], token={"env": "PLAIN_CRED"})]}, f)
+        jc = os.path.join(self.stub, "journalctl")
+        with open(jc, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport os\nprint('LEAK' if 'PLAIN_CRED' in os.environ else 'scrubbed')\n")
+        os.chmod(jc, 0o755)
+        with mock.patch.object(schedule, "platform", return_value="linux"), \
+                mock.patch.dict(os.environ, {"PATH": self.stub + os.pathsep + os.environ["PATH"],
+                                             "PLAIN_CRED": "synthetic-log-secret"}):
+            rc, doc, err = self.cli_json("log")
+        self.assertEqual((rc, err, doc["lines"]), (0, "", ["scrubbed"]))
 
     def test_linux_journal_error_is_redacted_before_truncation(self):
         # The token straddles the start of the kept tail: truncating first would leak its end.

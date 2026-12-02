@@ -63,6 +63,7 @@ printf '%s' "$TOKEN" | engram-bridge target add personal --store ~/.engram-perso
   --server https://engram.example.com --token-keychain engram-bridge/personal --token-stdin
 # macOS only accepts tokens, services and accounts made of letters, digits and . _ ~ + / = : @ - (not starting
 # with -) this way; anything else is refused. secret-tool accepts any printable token.
+# --token-stdin refuses an interactive terminal (a typed token would be echoed): pipe it, or use `engram-bridge tui`.
 
 # Any OS: environment variable (not available to scheduled runs: doctor warns about it)
 engram-bridge target add personal --store ~/.engram-personal \
