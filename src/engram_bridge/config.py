@@ -144,6 +144,17 @@ def validate(raw):
     return cfg
 
 
+def token_env_names(path):
+    """Names of env-token variables in a config file, even an invalid one. Best effort, used only to hide them."""
+    try:
+        with open(path) as f:
+            raw = json.load(f)
+        return [t["token"]["env"] for t in raw.get("targets", [])
+                if isinstance(t, dict) and isinstance(t.get("token"), dict) and isinstance(t["token"].get("env"), str)]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+
+
 def load(path):
     try:
         with open(path) as f:

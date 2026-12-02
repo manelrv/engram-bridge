@@ -28,7 +28,7 @@ def run(cfg_path):
         cfg_error = None
     except (ConfigError, SafetyError) as ex:
         cfg, cfg_error = None, str(ex)
-    eng = bridge.make_engram(cfg) if cfg else eg.Engram()
+    eng = bridge.make_engram(cfg) if cfg else eg.Engram(extra_strip=cfgmod.token_env_names(cfg_path))
 
     have_bin = shutil.which(eng.bin) is not None
     if have_bin:

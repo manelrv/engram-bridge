@@ -278,6 +278,19 @@ class Run(Base):
         self.assertEqual([k for k in keys if k.startswith("ENGRAM_")], [])
         self.assertEqual({r["token"] for r in self.calls("tA")}, {"keychain-token-A"})
 
+    def test_doctor_with_invalid_config_still_hides_token_variables(self):
+        self.write_config([dict(self.target("alpha", "tA", ["a"]), store=self.src),
+                           self.target("beta", "tB", ["b"], token={"env": "PLAIN_TOKEN_B"})])
+        with mock.patch.dict(os.environ, {"PLAIN_TOKEN_B": "plain-token-B"}):
+            rc, doc, _ = self.cli_json("doctor")
+        self.assertEqual(rc, 2)
+        self.assertEqual([c["id"] for c in doc["checks"] if c["status"] == "fail"], ["config.valid"])
+        calls = self.log()
+        self.assertEqual([r["argv"] for r in calls], [["version"]])
+        for r in calls:
+            self.assertNotIn("PLAIN_TOKEN_B", r["env_keys"])
+            self.assertEqual([k for k in r["env_keys"] if k.startswith("ENGRAM_")], ["ENGRAM_NO_UPDATE_CHECK"])
+
     def test_state_file_perms_and_other_entries_preserved(self):
         self.cli("run")
         p = os.path.join(self.cfgdir, "state.json")
