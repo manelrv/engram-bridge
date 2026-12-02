@@ -204,6 +204,44 @@ class Run(Base):
         self.assertEqual(self.cli("run", "--target", "nope")[0], 2)
         self.assertEqual(self.cli("run", "--project", "nope")[0], 2)
 
+    def test_empty_selector_rejects_without_invoking_engram(self):
+        for flag, value in (("--target", "alpha"), ("--project", "a")):
+            for selector in ((flag, ""), (flag + "=", flag, value)):
+                for opts in ((), ("--dry-run",)):
+                    with self.subTest(selector=selector, opts=opts):
+                        message = flag + " must not be empty"
+                        self.assertEqual(self.cli("run", *selector, *opts), (2, "", "error: " + message + "\n"))
+                        self.assertEqual(self.cli_json("run", *selector, *opts),
+                                         (2, {"contract": 1, "ok": False, "error": message}, ""))
+                        self.assertEqual(self.log(), [])
+                        self.assertFalse(os.path.exists(os.path.join(self.cfgdir, "state.json")))
+
+    def test_empty_selector_rejects_before_config_validation(self):
+        self.write_config([dict(self.target("alpha", "tA", ["a"]), store=self.src)])
+        self.assertEqual(self.cli_json("run", "--project="),
+                         (2, {"contract": 1, "ok": False, "error": "--project must not be empty"}, ""))
+        self.assertEqual(self.log(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.cfgdir, "state.json")))
+
+    def test_case_alias_stores_refused_before_invoking_engram(self):
+        alias = os.path.join(self.tmp, "SRC")
+        if not os.path.exists(alias):
+            self.skipTest("fixture filesystem is case-sensitive")
+        self.assertTrue(os.path.samefile(self.src, alias))
+        for base, label in ((self.src, "source"), (self.stores["tA"], "target alpha")):
+            t = self.target("beta", "tB", ["b"])
+            t["store"] = os.path.join(self.tmp, os.path.basename(base).upper())
+            self.assertTrue(os.path.samefile(base, t["store"]))
+            self.write_config([self.target("alpha", "tA", ["a"]), t])
+            with self.subTest(label=label):
+                rc, doc, err = self.cli_json("run")
+                self.assertEqual((rc, err), (3, ""))
+                self.assertEqual(doc, {"contract": 1, "ok": False, "error":
+                                       "%s and target beta resolve to the same store (%s); refusing"
+                                       % (label, os.path.realpath(t["store"]))})
+                self.assertEqual(self.log(), [])
+                self.assertFalse(os.path.exists(os.path.join(self.cfgdir, "state.json")))
+
     def test_state_file_perms_and_other_entries_preserved(self):
         self.cli("run")
         p = os.path.join(self.cfgdir, "state.json")

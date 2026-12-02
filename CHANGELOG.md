@@ -18,3 +18,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Scheduled runs: launchd agent (macOS) and systemd user timer (Linux).
 - Gentle Shell (Pi) package `/engram-route`: list, add, remove, sync, session-start failure notice.
 - Documentation: README, guide, SECURITY, CONTRIBUTING, example configs, draft upstream comment.
+
+### Fixed
+
+- `run` rejects explicitly empty target and project selectors instead of treating them as omitted.
+- Store validation refuses filesystem aliases that canonical paths alone cannot detect.

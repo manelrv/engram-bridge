@@ -34,7 +34,8 @@ State (last results, pending remirrors): `state.json` next to the config file. M
 ```
 
 - `name`: `^[a-z0-9][a-z0-9_-]{0,31}$`.
-- `store`: absolute path or `~`-prefixed; must not resolve (realpath) to the source store or to another target's store.
+- `store`: absolute path or `~`-prefixed. The source and targets must have distinct canonical paths (`realpath`)
+  and, when they exist, distinct filesystem identities (including case aliases on case-insensitive filesystems).
 - `server`: `https://` URL (or `http://127.0.0.1…`/`http://localhost…` for token-less labs). Engram refuses to send a
   bearer token over plain `http://`, even to localhost, so a target with a `token` and an `http://` server is a
   configuration error (exit `2`). The target store's `engram cloud status` must report exactly one `Server:` line
@@ -58,7 +59,7 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 | `engram-bridge list` | Projects per target. |
 | `engram-bridge add PROJECT --target NAME` | Enroll PROJECT in the target store and add it to the target's list. Refused if the source store's cloud has it enrolled, if it already belongs to another target, or if the target's server check fails. |
 | `engram-bridge remove PROJECT` | Remove PROJECT from its target's list (never deletes data). |
-| `engram-bridge run [--target NAME] [--project P] [--dry-run]` | Bridge the listed projects. |
+| `engram-bridge run [--target NAME] [--project P] [--dry-run]` | Bridge the listed projects. Explicitly empty selectors exit `2` before invoking Engram. |
 | `engram-bridge status` | Last result per project. |
 | `engram-bridge doctor` | Environment checks (engram binary/version, stores, servers, tokens, schedule). |
 | `engram-bridge install-schedule [--interval MINUTES]` / `uninstall-schedule` | launchd agent (macOS) or systemd user timer (Linux). |

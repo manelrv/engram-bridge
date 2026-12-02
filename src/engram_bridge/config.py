@@ -125,12 +125,22 @@ def validate(raw):
                                   % (p, seen_projects[p], name))
             seen_projects[p] = name
         cfg.targets.append(Target(name, _store(t.get("store"), what), server, token, list(projects)))
-    real = {}
+    seen = {}
     for label, path in [("source", cfg.source)] + [("target " + t.name, t.store) for t in cfg.targets]:
-        r = os.path.realpath(path)
-        if r in real:
-            raise SafetyError("%s and %s resolve to the same store (%s); refusing" % (real[r], label, r))
-        real[r] = label
+        real = os.path.realpath(path)
+        keys = [real]
+        try:
+            st = os.stat(path)
+        except FileNotFoundError:
+            pass  # A store may not have been created yet; its canonical path still applies.
+        except OSError as ex:
+            raise SafetyError("%s: cannot check store identity: %s" % (label, ex)) from ex
+        else:
+            keys.append((st.st_dev, st.st_ino))
+        for key in keys:
+            if key in seen:
+                raise SafetyError("%s and %s resolve to the same store (%s); refusing" % (seen[key], label, real))
+            seen[key] = label
     return cfg
 
 

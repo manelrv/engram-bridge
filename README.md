@@ -90,7 +90,7 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - Every `engram` call gets a sanitized environment: inherited `ENGRAM_URL`, `ENGRAM_CLOUD_SERVER`, `ENGRAM_CLOUD_TOKEN`, `ENGRAM_CLOUD_SYNC`, `ENGRAM_PORT`, `ENGRAM_DATA_DIR` and any configured token variable are removed; `ENGRAM_DATA_DIR` is set explicitly and `ENGRAM_NO_UPDATE_CHECK=1`.
 - A target's token reaches only calls on that target's store. Never the source, never another target.
 - The source store is used only for `export`, enrollment status and project resolution.
-- Source and target stores must be different directories (compared with `realpath`); aliases are refused.
+- Source and target stores must be different directories. Both canonical paths and existing directory identities are checked.
 - Before any push or enroll, the target store must report **exactly one** `Server:` line equal to the configured server.
 - A project already enrolled in the source store's cloud is refused; if that cannot be determined, it is refused too (fail closed).
 - Tokens are redacted from every error, diagnostic and state entry **before** truncation.

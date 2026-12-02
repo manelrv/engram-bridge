@@ -22,7 +22,7 @@ Path: `--config PATH`, else `$ENGRAM_BRIDGE_CONFIG`, else `${XDG_CONFIG_HOME:-~/
 | `version` | Must be `1`. |
 | `source.store` | Absolute path or `~`-prefixed. |
 | `targets[].name` | `^[a-z0-9][a-z0-9_-]{0,31}$`, unique. |
-| `targets[].store` | Absolute or `~`-prefixed; must not resolve (realpath) to the source or another target's store. |
+| `targets[].store` | Absolute or `~`-prefixed; must not share a canonical path or filesystem identity with the source or another target's store. |
 | `targets[].server` | `https://` URL, or `http://127.0.0.1…` / `http://localhost…` for labs **without a token** (Engram refuses to send a bearer token over plain http, so a token with an `http://` server is a config error, exit 2). Must equal the single `Server:` line reported by the target store's `engram cloud status`. |
 | `targets[].token` | One of `{"keychain": {"service": "…", "account": "…"}}` (account defaults to `$USER`), `{"secret_tool": {"attributes": {…}}}`, `{"env": "VAR"}`; omit for no token. |
 | `targets[].projects` | Names matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`; a project in two targets is a config error. |

@@ -65,8 +65,8 @@ def build_parser():
     c = cmd("remove", "remove a project from its target's list (never deletes data)")
     c.add_argument("project")
     c = cmd("run", "bridge the listed projects")
-    c.add_argument("--target", metavar="NAME")
-    c.add_argument("--project", metavar="P")
+    c.add_argument("--target", metavar="NAME", action="append", default=[])
+    c.add_argument("--project", metavar="P", action="append", default=[])
     c.add_argument("--dry-run", action="store_true")
     cmd("status", "last result per project")
     cmd("doctor", "environment checks")
@@ -220,8 +220,13 @@ def cmd_remove(args, out):
 
 
 def cmd_run(args, out):
+    for flag, values in (("--target", args.target), ("--project", args.project)):
+        if "" in values:
+            raise ConfigError("%s must not be empty" % flag)
     cfg = _load(args)
-    results = bridge.run(cfg, bridge.make_engram(cfg), args.target, args.project, args.dry_run)
+    target = args.target[-1] if args.target else None
+    project = args.project[-1] if args.project else None
+    results = bridge.run(cfg, bridge.make_engram(cfg), target, project, args.dry_run)
     ok = all(r.ok for r in results)
     doc = {"ok": ok, "results": [r.to_json() for r in results]}
     if args.dry_run:
