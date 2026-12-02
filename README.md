@@ -39,11 +39,12 @@ uv tool install git+https://github.com/manelrv/engram-bridge
 # 2. create the config; the source is the store your agents write to
 engram-bridge init --source ~/.engram
 
-# 3. prepare the target store once, then store its token
-ENGRAM_DATA_DIR=~/.engram-personal engram cloud config --server https://engram.example.com
+# 3. store the target's token (below), then register the target
 ```
 
-Store the target's token with **one** backend and register the target with the matching flag:
+`target add` also points the target store at its server (`engram cloud config --server URL`, run with a sanitized environment and no token) and checks the result; pass `--no-configure-store` to skip that. Engram sends bearer tokens only over `https://`, so a target with a token needs an `https://` server (`http://` is accepted only for token-less lab servers).
+
+Store the target's token with **one** backend and register the target with the matching flag (`--token-keychain-account ACCOUNT` sets the Keychain account; default `$USER`):
 
 ```bash
 # macOS Keychain (prompts for the token; -w without a value reads it interactively)
@@ -56,7 +57,7 @@ secret-tool store --label="engram-bridge personal" service engram-bridge target 
 engram-bridge target add personal --store ~/.engram-personal \
   --server https://engram.example.com --token-secret-tool service=engram-bridge target=personal
 
-# Any OS: environment variable (not available to scheduled runs unless the variable is in the unit's environment)
+# Any OS: environment variable (not available to scheduled runs: doctor warns about it)
 engram-bridge target add personal --store ~/.engram-personal \
   --server https://engram.example.com --token-env MY_TARGET_TOKEN
 ```
@@ -102,8 +103,8 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - **Deletes are not propagated.** Hard-deleted observations and deleted prompts are not removed from the target. `remove` never deletes data either.
 - **Revision history is not propagated.** Only current records travel through export/import.
 - **Updates cost a full re-push.** When an import updates existing records, `remirror` re-pushes a full project chunk to the target cloud.
-- **Text parsing.** Some fields exist only in Engram's human-readable output (`Server:`, `Project enrollment:`, `Versions:`, `N imported, M updated, K skipped`). The supported Engram range is `>=3.7,<4`; unknown or ambiguous output makes the tool fail closed rather than guess. Machine-readable output has been proposed upstream (see [`docs/engram-392-comment.md`](docs/engram-392-comment.md), a draft).
-- The target server must run Engram 3.7+ as well; `doctor` reports `target.server_version`.
+- **Text parsing.** Some fields exist only in Engram's human-readable output (`Server:`, `Project enrollment:`, `N imported, M updated, K skipped`). The supported Engram range is `>=3.7,<4`; unknown or ambiguous output makes the tool fail closed rather than guess. Machine-readable output has been proposed upstream (see [`docs/engram-392-comment.md`](docs/engram-392-comment.md), a draft).
+- The target server must run Engram 3.7+ as well; `doctor` checks that it answers as Engram Cloud (`target.server_health`) and accepts your token (`target.token`).
 
 ## Compatibility
 

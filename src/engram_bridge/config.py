@@ -110,6 +110,10 @@ def validate(raw):
         server = t.get("server")
         if not isinstance(server, str) or not SERVER_RE.match(server):
             raise ConfigError("%s: server must be an https:// URL (or http://localhost / 127.0.0.1)" % what)
+        token = _token(t.get("token"), what)
+        if token is not None and server.startswith("http://"):
+            raise ConfigError("%s: Engram refuses to send a bearer token over plain http, even to localhost; use an "
+                              "https:// server (http:// is only for lab servers without a token)" % what)
         projects = t.get("projects", [])
         if not isinstance(projects, list):
             raise ConfigError("%s: projects must be a list" % what)
@@ -120,8 +124,7 @@ def validate(raw):
                 raise ConfigError("project %r is listed in targets %r and %r; a project belongs to one target"
                                   % (p, seen_projects[p], name))
             seen_projects[p] = name
-        cfg.targets.append(Target(name, _store(t.get("store"), what), server, _token(t.get("token"), what),
-                                  list(projects)))
+        cfg.targets.append(Target(name, _store(t.get("store"), what), server, token, list(projects)))
     real = {}
     for label, path in [("source", cfg.source)] + [("target " + t.name, t.store) for t in cfg.targets]:
         r = os.path.realpath(path)

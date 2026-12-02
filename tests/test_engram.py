@@ -31,15 +31,6 @@ class Parsers(unittest.TestCase):
             with self.subTest(out=out), self.assertRaises(ParseError):
                 eg.parse_enrollment(out)
 
-    def test_versions(self):
-        self.assertEqual(eg.parse_versions("Versions: server 3.7.2; installed CLI 3.8.0\n"), ("3.7.2", "3.8.0"))
-
-    def test_versions_missing_or_ambiguous_fails_closed(self):
-        v = "Versions: server 3.7.2; installed CLI 3.7.2\n"
-        for out in ("", "Versions: nonsense\n", v + v):
-            with self.subTest(out=out), self.assertRaises(ParseError):
-                eg.parse_versions(out)
-
     def test_import_counts(self):
         self.assertEqual(eg.parse_import("3 imported, 0 updated, 1 skipped stale\n"), (3, 0, 1))
 

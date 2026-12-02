@@ -17,7 +17,6 @@ SUPPORTED = ">=3.7,<4"
 _SERVER = re.compile(r"^Server: (.*)$", re.M)
 _ENROLL = re.compile(r"^Project enrollment: (.*)$", re.M)
 _ENROLL_VALUE = re.compile(r"^(not enrolled|enrolled)(?:\s|$)")
-_VERSIONS = re.compile(r"^Versions: server (\S+); installed CLI (\S+)\s*$", re.M)
 _IMPORT = re.compile(r"(\d+) imported, (\d+) updated, (\d+) skipped")
 _BEARER = re.compile(r"(?i)(bearer\s+)\S+")
 
@@ -48,13 +47,6 @@ def parse_enrollment(out):
     if len(values) != 1:
         raise ParseError("missing or conflicting 'Project enrollment:' lines")
     return values == {"enrolled"}
-
-
-def parse_versions(out):
-    found = _VERSIONS.findall(out)
-    if len(found) != 1:
-        raise ParseError("expected exactly one 'Versions: server X; installed CLI Y' line, found %d" % len(found))
-    return found[0]
 
 
 def parse_import(out):

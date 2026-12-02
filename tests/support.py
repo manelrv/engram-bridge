@@ -74,11 +74,37 @@ class Base(unittest.TestCase):
         p = mock.patch.dict(os.environ, env)
         p.start()
         self.addCleanup(p.stop)
+        # Cloud HTTP is faked: GET /health answers like Engram Cloud; GET /sync/pull needs the target's token.
+        self.http = []
+        self.tokens_ok = {"https://a.example": "env-token-A", "https://b.example": "env-token-B"}
+        self.http_down = set()
+        self.http_override = {}  # (base, "health" | "pull") -> (status, body)
+        hp = mock.patch("engram_bridge.cloud._get", side_effect=self._fake_get)
+        hp.start()
+        self.addCleanup(hp.stop)
         self.set("none version", "engram 3.7.2\n")
         self.set("src cloud status --project", status_out("x", False))
         for k, server in self.SERVERS.items():
             self.set(k + " cloud status", status_out(server, True))
+            self.set(k + " cloud config", "\u2713 Cloud server set to %s\n" % server)
             self.set(k + " import", "3 imported, 0 updated, 1 skipped\n")
+
+    def _fake_get(self, url, token=None):
+        import urllib.error
+        self.http.append({"url": url, "token": token})
+        base, _, path = url.partition("/sync/pull")
+        if not path:
+            base = url[:-len("/health")]
+        if base in self.http_down:
+            raise urllib.error.URLError("connection refused")
+        kind = "health" if url.endswith("/health") else "pull"
+        if (base, kind) in self.http_override:
+            return self.http_override[(base, kind)]
+        if kind == "health":
+            return 200, json.dumps({"service": "engram-cloud", "status": "ok"})
+        if token != self.tokens_ok.get(base):
+            return 401, "unauthorized: unknown token"
+        return 200, json.dumps({"version": 2, "chunks": []})
 
     def set(self, key, out="", rc=0):
         self.canned[key] = {"out": out, "rc": rc}
@@ -86,7 +112,8 @@ class Base(unittest.TestCase):
             json.dump(self.canned, f)
 
     def target(self, name, kind, projects=(), token="env", server=None):
-        tok = {"env": {"env": "ENGRAM_BRIDGE_TOKEN_" + kind[-1]}, None: None}.get(token, token)
+        tok = {"env": {"env": "ENGRAM_BRIDGE_TOKEN_" + kind[-1]}}.get(token, token) if isinstance(token, (str, type(None))) \
+            else token
         t = {"name": name, "store": self.stores[kind], "server": server or self.SERVERS[kind],
              "projects": list(projects)}
         if tok is not None:

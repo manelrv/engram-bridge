@@ -6,7 +6,7 @@ Unofficial. No model calls, no tokens: the extension only runs the `engram-bridg
 ## Requirements
 
 - Gentle Shell / Pi with extension support.
-- The engine installed and configured: `uv tool install engram-bridge` (or `pipx install engram-bridge`), then `engram-bridge init` and `engram-bridge target add …`.
+- The engine installed and configured: `uv tool install git+https://github.com/manelrv/engram-bridge` (or `pipx install git+https://github.com/manelrv/engram-bridge`), then `engram-bridge init` and `engram-bridge target add …`.
 - Binary lookup: `$ENGRAM_BRIDGE_BIN`, otherwise `engram-bridge` on `PATH`. It is spawned with an argv array, never through a shell.
 
 If the engine is missing, `/engram-route …` answers "engram-bridge not installed". At session start the package stays silent.

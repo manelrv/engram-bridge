@@ -23,16 +23,19 @@ Trust assumptions: the local user account, the `engram` binary and the OS secret
 | Tokens redacted before truncation in errors, diagnostics and state. | `tests/test_engram.py` (`test_redacts_before_truncating`, `test_failure_is_redacted_before_truncation`), `tests/test_run.py` (`test_tokens_redacted_everywhere`) |
 | Project names validated, including hand-edited configs. | `tests/test_run.py` (`test_hand_edited_project_name_rejected_at_load`) |
 | Pending remirror retried until success. | `tests/test_run.py` (`test_pending_remirror_retried_until_success`, `test_pending_survives_a_sync_failure`) |
-| Unparseable Engram output fails closed. | `tests/test_engram.py` (`*_fail_closed`, `*_unparseable_or_ambiguous_*`) |
+| Unparseable Engram output fails closed. | `tests/test_engram.py` (`test_server_missing_or_duplicated_fails_closed`, `test_enrollment_missing_or_conflicting_fails_closed`, `test_import_unparseable_or_ambiguous_fails_closed`) |
 | Config and state files 0600, directory 0700; private export temp directory removed. | `tests/test_cli.py`, `tests/test_run.py` (`test_state_file_perms_and_other_entries_preserved`, `test_export_tmpdir_is_private_and_removed`) |
 | Scheduled unit files contain no tokens. | `tests/test_schedule.py` |
+| A bearer token is never configured for a plain-`http://` server, and `target add` rejects it before touching Engram. | `tests/test_config.py` (`test_http_server_with_token_rejected`), `tests/test_cli.py` (`test_add_http_server_with_token_rejected_before_any_engram_call`) |
+| `doctor`'s token probe goes only to the target's own server over verified TLS, never follows redirects, and never prints the token. | `tests/test_doctor.py` (`test_token_probe_ok_sends_bearer_to_own_server_only`, `test_token_probe_rejected_is_fail_and_redacted`), `tests/test_cloud.py` (`test_redirects_are_not_followed`, `test_timeout_is_ten_seconds_and_tls_verified`) |
+| `target add` configures the target store's cloud without a token and requires the exact `Server:` line. | `tests/test_cli.py` (`test_add_configures_the_target_store_cloud_without_token`, `test_add_requires_exact_server_line_after_configuring`) |
 
 Test names are listed so you can verify each claim; run `PYTHONPATH=src python3 -m unittest discover -s tests -t .`.
 
 ## Out of scope
 
 - A compromised local account, `engram` binary, or OS secret store.
-- Confidentiality or integrity of the target server and the network beyond requiring `https://` (plain `http://` is accepted only for `localhost` / `127.0.0.1`).
+- Confidentiality or integrity of the target server and the network beyond requiring `https://` for any target with a token (plain `http://` is accepted only for token-less `localhost` / `127.0.0.1` lab servers).
 - Data already pushed: removing a project or target from the config does not delete anything from the target store or cloud.
 - Vulnerabilities in Engram itself; report those to the Engram project.
 - Environment-variable tokens (`--token-env`) are visible to the user's other processes by nature; prefer Keychain or `secret-tool`.

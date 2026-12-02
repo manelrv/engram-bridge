@@ -82,6 +82,69 @@ class TargetCmds(Base):
         self.assertEqual(rc, 2)
         self.assertEqual(self.load(), before)
 
+    def test_add_configures_the_target_store_cloud_without_token(self):
+        self.assertEqual(self.add("alpha", "tA", "--token-env", "ENGRAM_BRIDGE_TOKEN_A")[0], 0)
+        calls = self.calls("tA")
+        self.assertEqual([c["argv"] for c in calls],
+                         [["cloud", "config", "--server", "https://a.example"], ["cloud", "status"]])
+        for c in calls:
+            self.assertIsNone(c["token"])
+            self.assertEqual(c["data_dir"], self.stores["tA"])
+            self.assertEqual(c["no_update"], "1")
+            self.assertNotIn("ENGRAM_CLOUD_SERVER", c["env_keys"])
+            self.assertNotIn("ENGRAM_BRIDGE_TOKEN_A", c["env_keys"])
+        self.assertEqual(self.calls("src") + self.calls("none"), [])
+        self.assertEqual(self.load()["targets"][0]["name"], "alpha")
+
+    def test_add_no_configure_store_skips_engram(self):
+        self.assertEqual(self.add("alpha", "tA", "--no-configure-store")[0], 0)
+        self.assertEqual(self.log(), [])
+        self.assertEqual(self.load()["targets"][0]["server"], "https://a.example")
+
+    def test_add_requires_exact_server_line_after_configuring(self):
+        for out in ("Server: https://other.example\n", "Server: https://a.example \n", "no server line\n",
+                    "Server: https://a.example\nServer: https://a.example\n"):
+            self.set("tA cloud status", out)
+            rc, _, err = self.add()
+            self.assertEqual(rc, 3, out)
+            self.assertIn("alpha", err)
+            self.assertEqual(self.load()["targets"], [], out)
+
+    def test_add_configure_failure_saves_nothing(self):
+        self.set("tA cloud config", "boom", rc=1)
+        rc, _, err = self.add()
+        self.assertEqual(rc, 3)
+        self.assertEqual(self.load()["targets"], [])
+        self.assertEqual([c["argv"][:2] for c in self.calls("tA")], [["cloud", "config"]])
+
+    def test_add_http_server_with_token_rejected_before_any_engram_call(self):
+        for flag in (("--token-env", "X"), ("--token-keychain", "s"), ("--token-secret-tool", "a=b")):
+            rc, _, err = self.cli("target", "add", "gamma", "--store", self.stores["tB"],
+                                  "--server", "http://127.0.0.1:18080", *flag)
+            self.assertEqual(rc, 2, flag)
+            self.assertIn("https://", err)
+        self.assertEqual(self.log(), [])
+        self.assertEqual(self.load()["targets"], [])
+        rc, _, _ = self.cli("target", "add", "gamma", "--store", self.stores["tB"],
+                            "--server", "http://127.0.0.1:18080", "--no-configure-store")
+        self.assertEqual(rc, 0)
+
+    def test_add_keychain_account(self):
+        self.assertEqual(self.add("alpha", "tA", "--token-keychain", "svc/alpha", "--token-keychain-account", "bob")[0], 0)
+        self.assertEqual(self.add("beta", "tB", "--token-keychain", "svc/beta")[0], 0)
+        t = self.load()["targets"]
+        self.assertEqual(t[0]["token"], {"keychain": {"service": "svc/alpha", "account": "bob"}})
+        self.assertEqual(t[1]["token"], {"keychain": {"service": "svc/beta"}})
+
+    def test_add_keychain_account_needs_keychain(self):
+        before = self.load()
+        for extra in (("--token-env", "X"), ()):
+            rc, _, err = self.add("alpha", "tA", *extra, "--token-keychain-account", "bob")
+            self.assertEqual(rc, 2, extra)
+            self.assertIn("--token-keychain-account", err)
+        self.assertEqual(self.load(), before)
+        self.assertEqual(self.log(), [])
+
     def test_add_aliased_store_is_safety_refusal(self):
         rc, _, _ = self.cli("target", "add", "x", "--store", self.src, "--server", "https://x.example")
         self.assertEqual(rc, 3)

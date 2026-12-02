@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Token backends: macOS Keychain, Linux `secret-tool`, environment variable.
 - Safety guards: sanitized environment per `engram` call, per-target token isolation, `realpath` store-alias refusal, exact single `Server:` check, fail-closed source-cloud enrollment check, redaction before truncation, project-name validation, retried pending remirror.
 - Fail-closed parsing of Engram's text output; supported Engram range `>=3.7,<4`.
-- `doctor` checks with stable ids (`engram.binary`, `engram.version`, `config.valid`, `source.store`, `target.store`, `target.server`, `target.server_version`, `target.token`, `target.enrollment`, `schedule.installed`).
+- `doctor` checks with stable ids (`engram.binary`, `engram.version`, `config.valid`, `source.store`, `target.store`, `target.server`, `target.server_health`, `target.token`, `target.enrollment`, `schedule.installed`).
+- `doctor` `target.server_health` (HTTPS `GET /health`, TLS verified, must answer as `engram-cloud`) and an authenticated `target.token` probe (`GET /sync/pull?project=P`: 401/403 → "token rejected by server"); `warn` when the schedule is installed and the token comes from an environment variable.
+- `target add` runs `engram cloud config --server URL` against the target store and requires the exact `Server:` line (`--no-configure-store` skips it); `--token-keychain-account ACCOUNT`.
+- Configuration rejects an `http://` server for a target with a token (Engram refuses bearer tokens over plain http); `http://localhost` stays allowed for token-less labs.
 - Scheduled runs: launchd agent (macOS) and systemd user timer (Linux).
 - Gentle Shell (Pi) package `/engram-route`: list, add, remove, sync, session-start failure notice.
 - Documentation: README, guide, SECURITY, CONTRIBUTING, example configs, draft upstream comment.

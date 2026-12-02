@@ -2,11 +2,18 @@
 import os
 import shutil
 
-from . import bridge, schedule
+from . import bridge, cloud, schedule
 from . import config as cfgmod
 from . import engram as eg
 from . import tokens
 from .errors import BridgeError, ConfigError, SafetyError, SecretError
+
+
+PROBE_PROJECT = "engram-bridge-doctor-probe"
+
+
+def _status(ok, message):
+    return ("ok" if ok else "fail"), message
 
 
 def run(cfg_path):
@@ -48,38 +55,44 @@ def run(cfg_path):
     else:
         add("source.store", None, "fail", "source store %s is not a directory" % cfg.source)
 
+    sched_status, sched_message = schedule.check()
     for t in cfg.targets:
         store_ok = os.path.isdir(t.store)
         if store_ok:
             add("target.store", t.name, "ok", t.store)
         else:
             add("target.store", t.name, "fail", "target store %s is not a directory" % t.store)
-        token = None
+        token, token_error = None, None
         try:
             token = tokens.resolve(t.token)
-            if t.token:
-                add("target.token", t.name, "ok", "token available from %s" % tokens.describe(t.token))
-            else:
-                add("target.token", t.name, "warn", "no token configured (server without auth)")
         except SecretError as ex:
-            add("target.token", t.name, "fail", str(ex))
-        if not (have_bin and store_ok):
-            continue
-        try:
-            out = eng.run(t.store, ["cloud", "status"], token)
-            server = eg.parse_server(out)
-            if server == t.server:
-                add("target.server", t.name, "ok", server)
-            else:
-                add("target.server", t.name, "fail", "store reports server %r, expected %r" % (server, t.server))
-            srv, cli = eg.parse_versions(out)
-            good = eg.supported(srv) and eg.supported(cli)
-            add("target.server_version", t.name, "ok" if good else "fail",
-                "server %s, CLI %s (supported %s)" % (srv, cli, eg.SUPPORTED))
-        except BridgeError as ex:
-            if not any(c["id"] == "target.server" and c["target"] == t.name for c in checks):
+            token_error = str(ex)
+        engram_ok = have_bin and store_ok
+        if engram_ok:
+            try:
+                server = eg.parse_server(eng.run(t.store, ["cloud", "status"], token))
+                if server == t.server:
+                    add("target.server", t.name, "ok", server)
+                else:
+                    add("target.server", t.name, "fail", "store reports server %r, expected %r" % (server, t.server))
+            except BridgeError as ex:
                 add("target.server", t.name, "fail", str(ex))
-            add("target.server_version", t.name, "fail", str(ex))
+        add("target.server_health", t.name, *_status(*cloud.health(t.server)))
+        if token_error:
+            add("target.token", t.name, "fail", token_error)
+        elif not t.token:
+            add("target.token", t.name, "warn", "no token configured (server without auth)")
+        else:
+            ok, message = cloud.probe_token(t.server, token, t.projects[0] if t.projects else PROBE_PROJECT)
+            if not ok:
+                add("target.token", t.name, "fail", message)
+            elif "env" in t.token and sched_status == "ok":
+                add("target.token", t.name, "warn", "scheduled runs do not inherit your shell environment; "
+                    "use keychain/secret-tool (token available from %s)" % tokens.describe(t.token))
+            else:
+                add("target.token", t.name, "ok", "%s (from %s)" % (message, tokens.describe(t.token)))
+        if not engram_ok:
+            continue
         problems = []
         for p in t.projects:
             try:
@@ -93,5 +106,5 @@ def run(cfg_path):
             add("target.enrollment", t.name, "fail", "; ".join(problems))
         else:
             add("target.enrollment", t.name, "ok", "%d project(s) checked" % len(t.projects))
-    add("schedule.installed", None, *schedule.check())
+    add("schedule.installed", None, sched_status, sched_message)
     return checks, True

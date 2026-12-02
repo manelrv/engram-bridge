@@ -52,11 +52,26 @@ class Validate(Base):
             with self.subTest(label), self.assertRaises(ConfigError):
                 config.validate(raw)
 
-    def test_labs_http_servers_allowed(self):
+    def test_labs_http_servers_allowed_without_token(self):
         for s in ("http://127.0.0.1:18080", "http://localhost:8080"):
             r = self.raw()
             r["targets"][0]["server"] = s
+            r["targets"][0].pop("token")
             config.validate(r)
+
+    def test_http_server_with_token_rejected(self):
+        # Engram refuses to send a bearer token over plain http, even to localhost.
+        for s in ("http://127.0.0.1:18080", "http://localhost:8080"):
+            for token in ({"env": "X"}, {"keychain": {"service": "s"}}, {"secret_tool": {"attributes": {"a": "b"}}}):
+                r = self.raw()
+                r["targets"][0].update(server=s, token=token)
+                with self.subTest(s=s, token=token), self.assertRaises(ConfigError) as cm:
+                    config.validate(r)
+                self.assertIn("https://", str(cm.exception))
+                self.assertIn("alpha", str(cm.exception))
+        r = self.raw()
+        r["targets"][0].update(server="https://x.example", token={"env": "X"})
+        config.validate(r)
 
     def test_null_or_omitted_token(self):
         r = self.raw()

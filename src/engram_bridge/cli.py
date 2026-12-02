@@ -49,8 +49,12 @@ def build_parser():
     ta.add_argument("--server", required=True, metavar="URL")
     g = ta.add_mutually_exclusive_group()
     g.add_argument("--token-keychain", metavar="SERVICE")
+    ta.add_argument("--token-keychain-account", metavar="ACCOUNT",
+                    help="Keychain account for --token-keychain (default: $USER)")
     g.add_argument("--token-secret-tool", nargs="+", metavar="K=V")
     g.add_argument("--token-env", metavar="VAR")
+    ta.add_argument("--no-configure-store", action="store_true",
+                    help="do not run `engram cloud config --server URL` against the target store")
     tr = tsub.add_parser("remove", parents=[common], help="remove a target from the config (never deletes data)")
     tr.add_argument("name")
 
@@ -131,8 +135,12 @@ def cmd_target_add(args, out):
     cfg = _load(args)
     raw = copy.deepcopy(cfg.raw)
     t = {"name": args.name, "store": _abs_store(args.store), "server": args.server, "projects": []}
+    if args.token_keychain_account and not args.token_keychain:
+        raise ConfigError("--token-keychain-account requires --token-keychain")
     if args.token_keychain:
         t["token"] = {"keychain": {"service": args.token_keychain}}
+        if args.token_keychain_account:
+            t["token"]["keychain"]["account"] = args.token_keychain_account
     elif args.token_env:
         t["token"] = {"env": args.token_env}
     elif args.token_secret_tool:
@@ -144,6 +152,15 @@ def cmd_target_add(args, out):
             attrs[k] = v
         t["token"] = {"secret_tool": {"attributes": attrs}}
     raw["targets"].append(t)
+    new_cfg = cfgmod.validate(raw)
+    new = new_cfg.target(args.name)
+    if not args.no_configure_store:
+        eng = bridge.make_engram(new_cfg)
+        try:
+            eng.run(new.store, ["cloud", "config", "--server", new.server])
+        except BridgeError as ex:
+            raise SafetyError("cannot configure the cloud of target %s: %s" % (new.name, ex))
+        bridge.check_server(eng, new, None)
     _write(cfg.path, raw)
     out.emit({"ok": True}, "added target %s" % args.name)
     return 0

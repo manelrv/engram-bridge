@@ -35,8 +35,10 @@ State (last results, pending remirrors): `state.json` next to the config file. M
 
 - `name`: `^[a-z0-9][a-z0-9_-]{0,31}$`.
 - `store`: absolute path or `~`-prefixed; must not resolve (realpath) to the source store or to another target's store.
-- `server`: `https://` URL (or `http://127.0.0.1…`/`http://localhost…` for labs). The target store's
-  `engram cloud status` must report exactly one `Server:` line equal to this value before any push or enroll.
+- `server`: `https://` URL (or `http://127.0.0.1…`/`http://localhost…` for token-less labs). Engram refuses to send a
+  bearer token over plain `http://`, even to localhost, so a target with a `token` and an `http://` server is a
+  configuration error (exit `2`). The target store's `engram cloud status` must report exactly one `Server:` line
+  equal to this value before any push or enroll.
 - `token` (one of):
   - `{"keychain": {"service": "...", "account": "..."}}` — macOS Keychain generic password (`account` defaults to `$USER`).
   - `{"secret_tool": {"attributes": {"service": "engram-bridge", "target": "personal"}}}` — Linux Secret Service.
@@ -51,7 +53,7 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 | Command | Effect |
 |---|---|
 | `engram-bridge init --source DIR` | Create the config file (refuses to overwrite). |
-| `engram-bridge target add NAME --store DIR --server URL [--token-keychain SERVICE \| --token-secret-tool K=V... \| --token-env VAR]` | Add a target. |
+| `engram-bridge target add NAME --store DIR --server URL [--token-keychain SERVICE [--token-keychain-account ACCOUNT] \| --token-secret-tool K=V... \| --token-env VAR] [--no-configure-store]` | Add a target. Unless `--no-configure-store`, first runs `engram cloud config --server URL` against the target store (sanitized environment, no token) and requires its `cloud status` to report exactly one `Server:` line equal to URL; otherwise nothing is saved (exit `3`). `--token-keychain-account` sets the keychain `account` (default `$USER`); it requires `--token-keychain` (exit `2`). |
 | `engram-bridge target remove NAME` | Remove a target from the config (never deletes data). |
 | `engram-bridge list` | Projects per target. |
 | `engram-bridge add PROJECT --target NAME` | Enroll PROJECT in the target store and add it to the target's list. Refused if the source store's cloud has it enrolled, if it already belongs to another target, or if the target's server check fails. |
@@ -71,6 +73,8 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
   refused items appear as failed results with their reason.
 - `remove` of a project that is not listed, `target remove` of an unknown target, and `run --project` with a project
   that is not listed exit `2`.
+- A wrong or revoked token at `run` is a runtime authentication failure reported by the server: exit `1`, nothing
+  pushed (the project fails with the server's error). `doctor`'s `target.token` probe detects it beforehand.
 - `doctor` exits `1` when any check is `fail`, `2` when the configuration itself is invalid, otherwise `0`.
 - Under `--json`, every error still prints one JSON document on stdout: `{"contract": 1, "ok": false, "error": "…"}`.
 
@@ -126,8 +130,19 @@ directory first) and, when set, `ENGRAM_BRIDGE_CONFIG` and `ENGRAM_BRIDGE_ENGRAM
   {"id": "target.token", "target": "personal", "status": "fail", "message": "token source keychain:engram-bridge/personal not found"}]}
 ```
 `status` is one of `ok`, `warn`, `fail`. Check ids are stable: `engram.binary`, `engram.version`, `config.valid`,
-`source.store`, `target.store`, `target.server`, `target.server_version`, `target.token`, `target.enrollment`,
+`source.store`, `target.store`, `target.server`, `target.server_health`, `target.token`, `target.enrollment`,
 `schedule.installed`.
+
+- `target.server_health`: `GET {server}/health` over HTTPS (TLS verified with the system trust store and
+  `SSL_CERT_FILE`; 10 s timeout; redirects not followed) is `ok` only for HTTP 200 with JSON `service` equal to
+  `engram-cloud`.
+- `target.token`: `fail` when the secret cannot be resolved or is empty; `warn` when no token is configured; otherwise
+  an authenticated `GET {server}/sync/pull?project=P` (P is the target's first project, else a sentinel name) must not
+  answer 401/403 (`fail`, "token rejected by server"); 2xx and 404 are `ok`, a network error or any other status is
+  `fail`. It is `warn` when the probe succeeds but the token backend is `env` and the schedule is installed: scheduled
+  runs do not inherit your shell environment; use keychain/secret-tool.
+- Engram's own `Versions:` line of `engram cloud status` describes the *local* daemon, not the cloud server, so it is
+  not used.
 
 Errors and diagnostics never contain token values (redaction happens before any truncation).
 
@@ -135,4 +150,4 @@ Errors and diagnostics never contain token values (redaction happens before any 
 
 Supported Engram CLI and server: `>=3.7,<4`. The engine parses these human-readable lines and fails closed if they are
 missing or ambiguous: `Server: <url>` and `Project enrollment: enrolled|not enrolled (<project>)` from
-`engram cloud status`, `Versions: server X; installed CLI Y`, and `N imported, M updated, K skipped` from `engram import`.
+`engram cloud status`, and `N imported, M updated, K skipped` from `engram import`.

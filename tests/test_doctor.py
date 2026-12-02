@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest import mock
 
 from tests.support import Base, status_out
 
@@ -25,7 +26,7 @@ class Doctor(Base):
             self.assertIsInstance(c["message"], str)
         ids = {c["id"] for c in doc["checks"]}
         self.assertEqual(ids, {"engram.binary", "engram.version", "config.valid", "source.store",
-                               "target.store", "target.server", "target.server_version",
+                               "target.store", "target.server", "target.server_health",
                                "target.token", "target.enrollment", "schedule.installed"})
         self.assertEqual({c["status"] for c in doc["checks"] if c["id"] != "schedule.installed"}, {"ok"})
         self.assertIn(by[("schedule.installed", None)]["status"], ("ok", "warn"))
@@ -70,12 +71,106 @@ class Doctor(Base):
         self.assertEqual(by[("target.server", "alpha")]["status"], "fail")
         self.assertEqual(by[("target.server", "beta")]["status"], "ok")
 
-    def test_old_or_unreadable_server_version(self):
-        for line in ("Versions: server 3.5.0; installed CLI 3.7.2\n",
-                     "Versions: server 4.1.0; installed CLI 3.7.2\n",
-                     "Versions: server 3.7.2; installed CLI 3.2.0\n", ""):
+    def test_versions_line_is_not_a_server_check(self):
+        # In Engram 3.7.2 the `Versions:` line describes the local daemon, not the cloud: it must be ignored.
+        for line in ("Versions: server 3.5.0; installed CLI 3.7.2\n", ""):
             self.set("tA cloud status", status_out(self.SERVERS["tA"], True, versions=line))
-            self.assertEqual(self.status("target.server_version", "alpha"), "fail", line)
+            rc, doc, by = self.checks()
+            self.assertEqual(rc, 0, line)
+            self.assertNotIn("target.server_version", {c["id"] for c in doc["checks"]})
+
+    def test_server_health_ok_uses_https_health_url(self):
+        _, _, by = self.checks()
+        self.assertEqual(by[("target.server_health", "alpha")]["status"], "ok")
+        self.assertIn("https://a.example/health", [h["url"] for h in self.http])
+        self.assertTrue(all(h["token"] is None for h in self.http if h["url"].endswith("/health")))
+
+    def test_server_health_failures(self):
+        a, b = self.SERVERS["tA"], self.SERVERS["tB"]
+        self.http_override[(a, "health")] = (200, '{"service": "something-else"}')
+        self.http_override[(b, "health")] = (503, "")
+        rc, _, by = self.checks()
+        self.assertEqual(rc, 1)
+        self.assertEqual(by[("target.server_health", "alpha")]["status"], "fail")
+        self.assertIn("engram-cloud", by[("target.server_health", "alpha")]["message"])
+        self.assertEqual(by[("target.server_health", "beta")]["status"], "fail")
+        self.assertIn("503", by[("target.server_health", "beta")]["message"])
+        for body in ("not json", "[]", "null"):
+            self.http_override[(a, "health")] = (200, body)
+            self.assertEqual(self.status("target.server_health", "alpha"), "fail", body)
+        self.http_override.clear()
+        self.http_down.add(a)
+        self.assertEqual(self.status("target.server_health", "alpha"), "fail")
+        self.assertEqual(self.status("target.server_health", "beta"), "ok")
+
+    def test_server_health_runs_without_engram_binary(self):
+        os.environ["ENGRAM_BRIDGE_ENGRAM_BIN"] = "/nonexistent/engram"
+        _, _, by = self.checks()
+        self.assertEqual(by[("target.server_health", "alpha")]["status"], "ok")
+        self.assertEqual(by[("target.token", "alpha")]["status"], "ok")
+
+    def test_token_probe_ok_sends_bearer_to_own_server_only(self):
+        _, _, by = self.checks()
+        self.assertEqual(by[("target.token", "alpha")]["status"], "ok")
+        pulls = [h for h in self.http if "/sync/pull" in h["url"]]
+        self.assertEqual({(h["url"].split("/sync")[0], h["token"]) for h in pulls},
+                         {("https://a.example", "env-token-A"), ("https://b.example", "env-token-B")})
+        self.assertIn("/sync/pull?project=a", [h["url"][len("https://a.example"):] for h in pulls
+                                                 if h["url"].startswith("https://a.example")])
+
+    def test_token_probe_rejected_is_fail_and_redacted(self):
+        self.tokens_ok["https://a.example"] = "some-other-token"
+        for code in (401, 403):
+            self.http_override[("https://a.example", "pull")] = (code, "bad env-token-A")
+            rc, doc, by = self.checks()
+            self.assertEqual(rc, 1)
+            c = by[("target.token", "alpha")]
+            self.assertEqual(c["status"], "fail")
+            self.assertIn("token rejected by server", c["message"])
+            self.assertEqual(by[("target.token", "beta")]["status"], "ok")
+            self.assertNotIn("env-token", str(doc))
+
+    def test_token_probe_ok_on_404_and_other_statuses_fail(self):
+        a = self.SERVERS["tA"]
+        self.http_override[(a, "pull")] = (404, "")
+        self.assertEqual(self.status("target.token", "alpha"), "ok")
+        self.http_override[(a, "pull")] = (500, "env-token-A boom")
+        rc, doc, by = self.checks()
+        self.assertEqual(by[("target.token", "alpha")]["status"], "fail")
+        self.assertIn("500", by[("target.token", "alpha")]["message"])
+        self.assertNotIn("env-token", str(doc))
+
+    def test_token_probe_network_error_is_fail(self):
+        self.http_down.add(self.SERVERS["tA"])
+        self.assertEqual(self.status("target.token", "alpha"), "fail")
+
+    def test_probe_uses_a_sentinel_project_when_none_listed(self):
+        self.write_config([self.target("alpha", "tA", [])])
+        self.assertEqual(self.status("target.token", "alpha"), "ok")
+        self.assertTrue(any("/sync/pull?project=engram-bridge-doctor" in h["url"] for h in self.http))
+
+    def test_tokenless_target_is_not_probed(self):
+        self.write_config([self.target("alpha", "tA", ["a"], token=None)])
+        self.assertEqual(self.status("target.token", "alpha"), "warn")
+        self.assertFalse(any("/sync/pull" in h["url"] for h in self.http))
+
+    def test_env_token_with_installed_schedule_warns(self):
+        with mock.patch("engram_bridge.schedule.check", return_value=("ok", "launchd agent loaded")):
+            _, _, by = self.checks()
+            self.assertEqual(by[("target.token", "alpha")]["status"], "warn")
+            self.assertIn("scheduled runs do not inherit your shell environment; use keychain/secret-tool",
+                          by[("target.token", "alpha")]["message"])
+            self.write_config([self.target("alpha", "tA", ["a"], token={"keychain": {"service": "s"}})])
+            with mock.patch("engram_bridge.tokens.resolve", return_value="env-token-A"):
+                self.assertEqual(self.status("target.token", "alpha"), "ok")
+        with mock.patch("engram_bridge.schedule.check", return_value=("warn", "not installed")):
+            self.write_config()
+            self.assertEqual(self.status("target.token", "alpha"), "ok")
+
+    def test_rejected_env_token_with_schedule_stays_fail(self):
+        self.tokens_ok["https://a.example"] = "other"
+        with mock.patch("engram_bridge.schedule.check", return_value=("ok", "x")):
+            self.assertEqual(self.status("target.token", "alpha"), "fail")
 
     def test_token_missing_fails_and_no_token_warns(self):
         del os.environ["ENGRAM_BRIDGE_TOKEN_A"]
