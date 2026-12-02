@@ -4,13 +4,15 @@ import unittest
 import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from engram_bridge import cloud
+from engram_bridge import __version__, cloud
 
 
 class Handler(BaseHTTPRequestHandler):
     seen = []
+    agents = []
 
     def do_GET(self):
+        Handler.agents.append(self.headers.get("User-Agent"))
         Handler.seen.append((self.path, self.headers.get("Authorization")))
         if self.path == "/redir":
             self.send_response(302)
@@ -33,6 +35,7 @@ class Get(unittest.TestCase):
 
     def setUp(self):
         Handler.seen = []
+        Handler.agents = []
         self.srv = HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
@@ -49,6 +52,11 @@ class Get(unittest.TestCase):
         cloud._get(self.base + "/health")
         cloud._get(self.base + "/sync/pull?project=p", "tok")
         self.assertEqual(Handler.seen, [("/health", None), ("/sync/pull?project=p", "Bearer tok")])
+
+    def test_user_agent_names_the_tool_not_python_urllib(self):
+        cloud._get(self.base + "/health")
+        cloud._get(self.base + "/sync/pull?project=p", "tok")
+        self.assertEqual(Handler.agents, ["engram-bridge/" + __version__] * 2)
 
     def test_redirects_are_not_followed(self):
         self.assertEqual(cloud._get(self.base + "/redir", "tok")[0], 302)

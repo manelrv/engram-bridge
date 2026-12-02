@@ -8,6 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import __version__
 from . import engram as eg
 
 TIMEOUT = 10
@@ -27,6 +28,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _get(url, token=None):
     """GET `url`; returns (status, body text). HTTP error statuses are returned; network errors raise OSError."""
     req = urllib.request.Request(url, method="GET")
+    req.add_header("User-Agent", "engram-bridge/" + __version__)
     if token:
         req.add_header("Authorization", "Bearer " + token)
     opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_context()))

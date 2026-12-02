@@ -21,6 +21,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- Cloud checks send an `engram-bridge/<version>` User-Agent (the default `Python-urllib` one is blocked by Cloudflare's bot protection, making `doctor` report a healthy server as HTTP 403).
 - `target add` never fails on its best-effort token lookup (and skips it with `--no-configure-store`); the import summary must be a whole line (`[Observations: ]N imported, M updated, K skipped[ stale]`); Pi validates nested v1 names and `results` entries. Pi also rejects wrongly typed nested v1 fields (`last_run`, run `ok`/counts/`time`/`error`).
 - Final review: a token with a control character is refused (SecretError, never printed) and `doctor` maps a failed probe request to a failed check instead of a traceback; `launchctl`/`systemctl` run with the scrubbed environment; empty `--token-env=`/`--token-keychain=` are usage errors; `target add` redacts diagnostics with the new target's token; Engram prereleases are refused and the import summary must start its line; Pi confirms a mutation only on `ok === true` and survives malformed `targets`; exit 3 is documented as a safety stop before the next write; every name regex uses a full match; repeated `run --target`/`--project` is a usage error.
 - `run` rejects explicitly empty target and project selectors instead of treating them as omitted.
