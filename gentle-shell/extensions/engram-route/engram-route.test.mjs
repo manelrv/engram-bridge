@@ -11,7 +11,12 @@ const fs = require("node:fs");
 const argv = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(argv) + "\\n");
 const spec = JSON.parse(fs.readFileSync(process.env.FAKE_SPEC, "utf8"));
-const r = spec[argv[0]] ?? { code: 2, stdout: "" };
+let r = spec[argv[0]] ?? { code: 2, stdout: "" };
+if (argv[0] === "project" && !spec.project) {
+  const cwd = argv[argv.indexOf("--cwd") + 1];
+  const project = require("node:path").basename(cwd);
+  r = { stdout: { contract: 1, project, source: "git_root", directory: cwd, target: (spec.__routes ?? {})[project] ?? null } };
+}
 if (r.sleep) setTimeout(() => {}, r.sleep * 1000);
 else {
   process.stdout.write(typeof r.stdout === "string" ? r.stdout : JSON.stringify(r.stdout));
@@ -37,7 +42,7 @@ function env(spec) {
   chmodSync(bin, 0o755);
   const specFile = join(dir, "spec.json");
   const log = join(dir, "log");
-  writeFileSync(specFile, JSON.stringify({ list: { stdout: LIST }, status: { stdout: STATUS }, doctor: { stdout: DOCTOR_OK }, ...spec }));
+  writeFileSync(specFile, JSON.stringify({ __routes: { alpha: "personal", beta: "personal" }, list: { stdout: LIST }, status: { stdout: STATUS }, doctor: { stdout: DOCTOR_OK }, ...spec }));
   writeFileSync(log, "");
   const saved = { ...process.env };
   process.env.ENGRAM_BRIDGE_BIN = bin;
@@ -45,7 +50,8 @@ function env(spec) {
   process.env.FAKE_LOG = log;
   return {
     dir,
-    calls: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)),
+    calls: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c[0] !== "project"),
+    allCalls: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)),
     done() {
       for (const k of ["ENGRAM_BRIDGE_BIN", "FAKE_SPEC", "FAKE_LOG"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
       rmSync(dir, { recursive: true });
@@ -74,7 +80,7 @@ test("no args: status+list argv, table with current project, target and last run
   try {
     const { cmd, notes, ctx } = load();
     await cmd.handler("", ctx());
-    assert.deepEqual(e.calls().map((c) => c.join(" ")).sort(), ["list --json", "status --json"]);
+    assert.deepEqual(e.allCalls().map((c) => c.join(" ")).sort(), ["list --json", "project --cwd /home/u/work/alpha --json", "status --json"]);
     assert.equal(notes.length, 1);
     const m = notes[0].m;
     assert.match(m, /project: alpha → personal/);
@@ -319,4 +325,77 @@ test("session_start: handler returns without waiting for the engine (non-blockin
     assert.ok(Date.now() - t0 < 1800, "timeout kills the engine");
     assert.deepEqual(notes, []);
   } finally { delete process.env.ENGRAM_ROUTE_STARTUP_TIMEOUT_MS; e.done(); }
+});
+
+test("project resolution: engine `project --cwd <cwd> --json` result is used for add/remove/sync", async () => {
+  const proj = { stdout: { contract: 1, project: "from-engram", source: "git_root", directory: "/r", target: null } };
+  const e = env({ project: proj, add: { stdout: { contract: 1, ok: true } }, remove: { stdout: { contract: 1, ok: true } },
+    run: { stdout: { contract: 1, ok: true, results: [{ target: "personal", project: "from-engram", ok: true }] } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add personal", ctx("/x/dirname"));
+    await cmd.handler("remove", ctx("/x/dirname"));
+    await cmd.handler("sync", ctx("/x/dirname"));
+    assert.deepEqual(e.allCalls().map((c) => c.join(" ")), [
+      "project --cwd /x/dirname --json", "add from-engram --target personal --json",
+      "project --cwd /x/dirname --json", "remove from-engram --json",
+      "project --cwd /x/dirname --json", "run --project from-engram --json"]);
+    assert.equal(notes.length, 3);
+    for (const n of notes) assert.equal(n.l, "info");
+  } finally { e.done(); }
+});
+
+test("project resolution: exit 2 tells the user to use --project, nothing mutated", async () => {
+  const e = env({ project: { code: 2, stdout: { contract: 1, ok: false, error: "engram could not resolve a project (source: unknown)" } },
+    add: { stdout: { contract: 1, ok: true } }, run: { stdout: { contract: 1, ok: true, results: [] } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    for (const a of ["add personal", "remove", "sync"]) await cmd.handler(a, ctx("/tmp/nowhere"));
+    assert.equal(notes.length, 3);
+    for (const n of notes) { assert.equal(n.l, "error"); assert.match(n.m, /--project <name>/); }
+    assert.deepEqual(e.calls(), []);
+    await cmd.handler("", ctx("/tmp/nowhere"));
+    assert.match(notes[3].m, /--project <name>/);
+  } finally { e.done(); }
+});
+
+test("project resolution: --project override never calls `project`", async () => {
+  const e = env({ add: { stdout: { contract: 1, ok: true } } });
+  try {
+    const { cmd, ctx } = load();
+    await cmd.handler("add personal --project manual", ctx("/x/dirname"));
+    await cmd.handler("--project beta", ctx("/x/dirname"));
+    assert.equal(e.allCalls().some((c) => c[0] === "project"), false);
+  } finally { e.done(); }
+});
+
+test("project resolution: status table uses `target` from the project JSON; invalid output rejected", async () => {
+  const e = env({ project: { stdout: { contract: 1, project: "alpha", source: "git_root", directory: "/r", target: "client-b" } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx("/x/dirname"));
+    assert.match(notes[0].m, /project: alpha → client-b/);
+  } finally { e.done(); }
+  const bad = env({ project: { stdout: { contract: 1, project: "x;reboot", source: "git_root", directory: "/r", target: null } }, add: { stdout: { contract: 1, ok: true } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add personal", ctx("/x/dirname"));
+    assert.equal(notes[0].l, "error");
+    assert.deepEqual(bad.calls(), []);
+  } finally { bad.done(); }
+});
+
+test("root package.json is a valid Pi package manifest", () => {
+  const root = new URL("../../../", import.meta.url);
+  const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
+  assert.equal(pkg.name, "engram-route");
+  assert.equal(pkg.private, false);
+  assert.deepEqual(pkg.keywords, ["pi-package"]);
+  assert.equal(pkg.type, "module");
+  assert.deepEqual(pkg.pi.extensions, ["./gentle-shell/extensions/engram-route/index.js"]);
+  assert.equal(pkg.peerDependencies["@earendil-works/pi-coding-agent"], "*");
+  assert.match(pkg.scripts.test, /node --test/);
+  assert.ok(Array.isArray(pkg.files) && pkg.files.every((f) => f.startsWith("gentle-shell/")));
+  assert.equal(pkg.dependencies, undefined);
+  assert.ok(existsSync(new URL(pkg.pi.extensions[0], root)));
 });

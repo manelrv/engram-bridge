@@ -1,0 +1,19 @@
+{
+  "name": "engram-route",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Gentle Shell (Pi) package: manage engram-bridge routing from /engram-route.",
+  "keywords": ["pi-package"],
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"gentle-shell/**/*.test.mjs\""
+  },
+  "files": ["gentle-shell/extensions/", "gentle-shell/README.md"],
+  "pi": {
+    "extensions": ["./gentle-shell/extensions/engram-route/index.js"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

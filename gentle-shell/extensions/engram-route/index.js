@@ -1,5 +1,4 @@
 // /engram-route: manage engram-bridge routing from Gentle Shell (Pi). No model calls, no tokens.
-import { basename } from "node:path";
 import { runEngine, PROJECT_RE, TARGET_RE } from "./engine.js";
 
 const QUERY_TIMEOUT_MS = 30_000;
@@ -33,10 +32,26 @@ function parseArgs(raw) {
   return out;
 }
 
-/** Project rule: explicit --project, else basename of Pi's cwd. */
-function currentProject(parsed, ctx) {
-  const name = parsed.project ?? basename(String(ctx.cwd ?? ""));
-  return PROJECT_RE.test(name) ? name : null;
+const USE_PROJECT = "Use --project <name>.";
+
+/**
+ * Current project: explicit --project, else `engram-bridge project --cwd <cwd> --json` (the engine resolves it as Engram does).
+ * @returns {Promise<{project?:string, target?:string|null, error?:string, unresolved?:boolean}>}
+ * `target` is undefined for an explicit --project (caller looks it up in `list`).
+ */
+async function resolveProject(parsed, ctx) {
+  if (parsed.project) return { project: parsed.project };
+  const r = await runEngine(["project", "--cwd", String(ctx.cwd ?? ""), "--json"], QUERY_TIMEOUT_MS);
+  if (r.code === 2) {
+    const detail = clean(r.json?.error);
+    return { unresolved: true, error: `Engram cannot resolve a project for this directory${detail ? ` (${detail})` : ""}. ${USE_PROJECT}` };
+  }
+  if (r.code !== 0) return { error: engineError(r, "project") };
+  const { project, target } = r.json ?? {};
+  if (typeof project !== "string" || !PROJECT_RE.test(project) || !(target === null || (typeof target === "string" && TARGET_RE.test(target)))) {
+    return { error: `engram-bridge project returned an unexpected result. ${USE_PROJECT}` };
+  }
+  return { project, target };
 }
 
 function engineError(r, what) {
@@ -59,13 +74,17 @@ function table(rows) {
 }
 
 async function showStatus(parsed, ctx) {
-  const project = currentProject(parsed, ctx);
-  const [list, status] = await Promise.all([runEngine(["list", "--json"], QUERY_TIMEOUT_MS), runEngine(["status", "--json"], QUERY_TIMEOUT_MS)]);
+  const [resolved, list, status] = await Promise.all([resolveProject(parsed, ctx), runEngine(["list", "--json"], QUERY_TIMEOUT_MS), runEngine(["status", "--json"], QUERY_TIMEOUT_MS)]);
+  if (resolved.error && !resolved.unresolved) return ctx.ui.notify(resolved.error, "error");
+  const project = resolved.project;
   for (const [r, what] of [[list, "list"], [status, "status"]]) {
     if (r.code !== 0 || !r.json) return ctx.ui.notify(engineError(r, what), "error");
   }
-  const owner = (list.json.targets ?? []).find((t) => (t.projects ?? []).includes(project));
-  const head = `engram-route — project: ${project ?? "(unknown, use --project)"} → ${owner ? owner.name : "source only"}`;
+  const targetName = resolved.target !== undefined ? resolved.target
+    : ((list.json.targets ?? []).find((t) => (t.projects ?? []).includes(project)) ?? {}).name ?? null;
+  const head = project === undefined
+    ? `engram-route — project: unknown. ${USE_PROJECT}`
+    : `engram-route — project: ${project} → ${targetName ?? "source only"}`;
   const rows = [["TARGET", "PROJECT", "LAST RUN"]];
   const seen = new Set();
   for (const t of status.json.targets ?? []) {
@@ -90,8 +109,8 @@ async function sync(parsed, ctx) {
   let argv;
   if (parsed.all) argv = ["run", "--json"];
   else {
-    const project = currentProject(parsed, ctx);
-    if (!project) return ctx.ui.notify(`Cannot derive a valid project name from '${clean(basename(String(ctx.cwd ?? "")), 60)}'. Use --project NAME.`, "error");
+    const { project, error } = await resolveProject(parsed, ctx);
+    if (error) return ctx.ui.notify(error, "error");
     argv = ["run", "--project", project, "--json"];
   }
   const r = await runEngine(argv, RUN_TIMEOUT_MS);
@@ -117,14 +136,14 @@ async function handler(args, ctx) {
   }
   if (sub === undefined) return showStatus(parsed, ctx);
 
-  const project = currentProject(parsed, ctx);
-  if (!project) return ctx.ui.notify(`Cannot derive a valid project name from '${clean(basename(String(ctx.cwd ?? "")), 60)}'. Use --project NAME.`, "error");
+  if (sub === "add" && (rest.length !== 1 || !TARGET_RE.test(rest[0]))) return ctx.ui.notify(`Missing or invalid target name. ${USAGE}`, "error");
+  if (sub === "remove" && rest.length) return ctx.ui.notify(USAGE, "error");
+  const { project, error } = await resolveProject(parsed, ctx);
+  if (error) return ctx.ui.notify(error, "error");
   if (sub === "add") {
     const target = rest[0];
-    if (rest.length !== 1 || !TARGET_RE.test(target)) return ctx.ui.notify(`Missing or invalid target name. ${USAGE}`, "error");
     return mutate("add", ["add", project, "--target", target, "--json"], `Project '${project}' now routes to '${target}'. Run /engram-route sync to push now.`, ctx);
   }
-  if (rest.length) return ctx.ui.notify(USAGE, "error");
   return mutate("remove", ["remove", project, "--json"], `Project '${project}' removed from routing (source only). Data is not deleted.`, ctx);
 }
 
