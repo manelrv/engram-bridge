@@ -93,7 +93,8 @@ class TargetCmds(Base):
             self.assertEqual(c["no_update"], "1")
             self.assertNotIn("ENGRAM_CLOUD_SERVER", c["env_keys"])
             self.assertNotIn("ENGRAM_BRIDGE_TOKEN_A", c["env_keys"])
-        self.assertEqual(self.calls("src") + self.calls("none"), [])
+        self.assertEqual(self.calls("src"), [])
+        self.assertEqual([c["argv"] for c in self.calls("none")], [["version"]])
         self.assertEqual(self.load()["targets"][0]["name"], "alpha")
 
     def test_add_no_configure_store_skips_engram(self):

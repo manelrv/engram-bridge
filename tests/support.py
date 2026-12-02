@@ -31,6 +31,7 @@ for k in canned:
     if key.startswith(k) and (best is None or len(k) > len(best)):
         best = k
 r = canned.get(best, {"out": "", "rc": 0})
+project = sys.argv[sys.argv.index("--project") + 1] if "--project" in sys.argv[1:-1] else ""
 if isinstance(r, list):  # a sequence: one reply per call, the last one repeats
     cp = os.path.join(d, "counters.json")
     counters = json.load(open(cp)) if os.path.exists(cp) else {}
@@ -38,7 +39,7 @@ if isinstance(r, list):  # a sequence: one reply per call, the last one repeats
     counters[best] = i + 1
     json.dump(counters, open(cp, "w"))
     r = r[min(i, len(r) - 1)]
-sys.stdout.write(r.get("out", ""))
+sys.stdout.write(r.get("out", "").replace("{project}", project))
 sys.exit(r.get("rc", 0))
 '''
 
@@ -47,7 +48,7 @@ def status_out(server, enrolled=None, versions="Versions: server 3.7.2; installe
     s = "Cloud status: configured\nServer: %s\n" % server
     s += versions
     if enrolled is not None:
-        s += "Project enrollment: %s (x)\n" % ("enrolled" if enrolled else "not enrolled")
+        s += "Project enrollment: %s ({project})\n" % ("enrolled" if enrolled else "not enrolled")
     return s
 
 

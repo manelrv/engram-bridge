@@ -12,9 +12,9 @@ ENV_PREFIX = "ENGRAM_"  # every inherited Engram control, and this tool's own EN
 TIMEOUT = 900
 SUPPORTED = ">=3.7,<4"
 
-_SERVER = re.compile(r"^Server: (.*)$", re.M)
-_ENROLL = re.compile(r"^Project enrollment: (.*)$", re.M)
-_ENROLL_VALUE = re.compile(r"^(not enrolled|enrolled)(?:\s|$)")
+_SERVER = re.compile(r"^Server:(.*)$", re.M)  # any 'Server:' line counts, even without the space
+_ENROLL = re.compile(r"^Project enrollment:(.*)$", re.M)
+_ENROLL_VALUE = re.compile(r" (enrolled|not enrolled) \((.*)\)")
 _IMPORT = re.compile(r"(\d+) imported, (\d+) updated, (\d+) skipped")
 _BEARER = re.compile(r"(?i)(bearer\s+)\S+")
 
@@ -30,21 +30,20 @@ def redact(text, tokens=()):
 
 def parse_server(out):
     found = _SERVER.findall(out)
+    if len(found) != 1 or not found[0].startswith(" "):
+        raise ParseError("expected exactly one 'Server: URL' line, found %d 'Server:' line(s)" % len(found))
+    return found[0][1:]  # deliberately not stripped: the comparison must be exact
+
+
+def parse_enrollment(out, project):
+    """True/False from exactly one 'Project enrollment: enrolled|not enrolled (PROJECT)' line naming `project`."""
+    found = _ENROLL.findall(out)
     if len(found) != 1:
-        raise ParseError("expected exactly one 'Server:' line, found %d" % len(found))
-    return found[0]  # deliberately not stripped: the comparison must be exact
-
-
-def parse_enrollment(out):
-    values = set()
-    for line in _ENROLL.findall(out):
-        m = _ENROLL_VALUE.match(line)
-        if not m:
-            raise ParseError("unrecognized 'Project enrollment:' line")
-        values.add(m.group(1))
-    if len(values) != 1:
-        raise ParseError("missing or conflicting 'Project enrollment:' lines")
-    return values == {"enrolled"}
+        raise ParseError("expected exactly one 'Project enrollment:' line, found %d" % len(found))
+    m = _ENROLL_VALUE.fullmatch(found[0])
+    if not m or m.group(2) != project:
+        raise ParseError("unrecognized 'Project enrollment:' line for %s" % project)
+    return m.group(1) == "enrolled"
 
 
 def parse_import(out):

@@ -156,6 +156,7 @@ def cmd_target_add(args, out):
     new = new_cfg.target(args.name)
     if not args.no_configure_store:
         eng = bridge.make_engram(new_cfg)
+        bridge.ensure_supported(eng)
         try:
             eng.run(new.store, ["cloud", "config", "--server", new.server])
         except BridgeError as ex:
@@ -195,6 +196,7 @@ def cmd_add(args, out):
         return 0
     eng = bridge.make_engram(cfg)
     token = tokens.resolve(target.token, eng.extra_strip)
+    bridge.ensure_supported(eng)
     bridge.ensure_not_source_enrolled(eng, cfg, args.project)
     bridge.check_server(eng, target, token)
     eng.run(target.store, ["cloud", "enroll", args.project], token)

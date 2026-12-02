@@ -14,7 +14,8 @@ class Parsers(unittest.TestCase):
         self.assertEqual(eg.parse_server("a\nServer: https://x\nb\n"), "https://x")
 
     def test_server_missing_or_duplicated_fails_closed(self):
-        for out in ("", "Cloud status: configured\n", "Server: a\nServer: a\n", "Server: a\nServer: b\n"):
+        for out in ("", "Cloud status: configured\n", "Server: a\nServer: a\n", "Server: a\nServer: b\n",
+                    "Server: a\nServer:b\n", "Server:a\n"):
             with self.subTest(out=out), self.assertRaises(ParseError):
                 eg.parse_server(out)
 
@@ -22,14 +23,15 @@ class Parsers(unittest.TestCase):
         self.assertEqual(eg.parse_server("Server: https://x \t\n"), "https://x \t")
 
     def test_enrollment(self):
-        self.assertIs(eg.parse_enrollment("Project enrollment: enrolled (p)\n"), True)
-        self.assertIs(eg.parse_enrollment("Project enrollment: not enrolled (p)\n"), False)
+        self.assertIs(eg.parse_enrollment("Project enrollment: enrolled (p)\n", "p"), True)
+        self.assertIs(eg.parse_enrollment("Project enrollment: not enrolled (p)\n", "p"), False)
 
     def test_enrollment_missing_or_conflicting_fails_closed(self):
         for out in ("", "Server: x\n", "Project enrollment: maybe (p)\n",
-                    "Project enrollment: enrolled (p)\nProject enrollment: not enrolled (p)\n"):
+                    "Project enrollment: enrolled (p)\nProject enrollment: not enrolled (p)\n",
+                    "Project enrollment: not enrolled (other)\n", "Project enrollment: enrolled (p) extra\n"):
             with self.subTest(out=out), self.assertRaises(ParseError):
-                eg.parse_enrollment(out)
+                eg.parse_enrollment(out, "p")
 
     def test_import_counts(self):
         self.assertEqual(eg.parse_import("3 imported, 0 updated, 1 skipped stale\n"), (3, 0, 1))

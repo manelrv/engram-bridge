@@ -73,10 +73,20 @@ def check_server(eng, target, token=None):
         raise SafetyError("target %s store reports server %r, expected %r; refusing" % (target.name, *shown))
 
 
+def ensure_supported(eng):
+    """Refuse to write with an engram outside the supported range: its output format is not known."""
+    try:
+        version = eg.parse_cli_version(eng.run(None, ["version"]))
+    except BridgeError as ex:
+        raise SafetyError("cannot read the engram version; refusing (%s)" % ex)
+    if not eg.supported(version):
+        raise SafetyError("engram %s is outside the supported range %s; refusing" % (version, eg.SUPPORTED))
+
+
 def source_enrolled(eng, cfg, project):
     """Fail closed: any failure or ambiguity is a refusal."""
     try:
-        return eg.parse_enrollment(eng.run(cfg.source, ["cloud", "status", "--project", project]))
+        return eg.parse_enrollment(eng.run(cfg.source, ["cloud", "status", "--project", project]), project)
     except BridgeError as ex:
         raise SafetyError("cannot determine the source cloud enrollment of %s; refusing (%s)" % (project, ex))
 
@@ -121,6 +131,8 @@ def run(cfg, eng, target=None, project=None, dry_run=False):
     results = []
     if dry_run:
         return [Result(t.name, p) for t, projects in selection for p in projects]
+    if any(projects for _, projects in selection):
+        ensure_supported(eng)
     now = datetime.now().astimezone().isoformat(timespec="seconds")
     tmp = tempfile.mkdtemp(prefix="engram-bridge-")
     try:

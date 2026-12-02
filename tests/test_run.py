@@ -98,7 +98,8 @@ class Run(Base):
                       "ENGRAM_CLOUD_SYNC", "ENGRAM_PORT", "ENGRAM_BRIDGE_ENGRAM_BIN"):
                 self.assertNotIn(k, r["env_keys"])
             self.assertEqual(r["no_update"], "1")
-            self.assertEqual(r["data_dir"], {"src": self.src, "tA": self.stores["tA"], "tB": self.stores["tB"]}[r["kind"]])
+            self.assertEqual(r["data_dir"], {"src": self.src, "tA": self.stores["tA"], "tB": self.stores["tB"],
+                                              "none": None}[r["kind"]])
 
     def test_hostile_inherited_token_never_reaches_tokenless_target(self):
         self.write_config([self.target("alpha", "tA", ["a"], token=None)])
@@ -364,8 +365,44 @@ class Run(Base):
     def test_add_checks_the_server_immediately_before_enrolling(self):
         rc, _, _ = self.cli_json("add", "c", "--target", "alpha")
         self.assertEqual(rc, 0)
-        self.assertEqual([(r["kind"], r["argv"][1]) for r in self.log()],
+        self.assertEqual([(r["kind"], r["argv"][1]) for r in self.log() if r["kind"] != "none"],
                          [("src", "status"), ("tA", "status"), ("tA", "enroll")])
+
+    def test_server_line_without_space_is_refused(self):
+        self.set("tA cloud status", status_out(self.SERVERS["tA"], True) + "Server:https://wrong.example\n")
+        self.assertEqual(self.cli_json("run", "--target", "alpha")[0], 3)
+        self.assert_no_pushes()
+
+    def test_source_enrollment_must_name_the_requested_project_once(self):
+        for out in ("Cloud status: configured\nProject enrollment: not enrolled (other)\n",
+                    "Project enrollment: not enrolled ({project})\nProject enrollment: not enrolled ({project})\n"):
+            with self.subTest(out=out):
+                self.set("src cloud status --project", out)
+                self.assertEqual(self.cli_json("run", "--target", "alpha")[0], 3)
+                self.assertNotIn("export", [r["argv"][0] for r in self.log()])
+                self.assert_no_pushes()
+
+    def test_unsupported_engram_version_refuses_before_any_write(self):
+        self.set("none version", "engram 3.6.9\n")
+        for args in (("run",), ("add", "c", "--target", "alpha")):
+            with self.subTest(args=args):
+                rc, doc, _ = self.cli_json(*args)
+                self.assertEqual(rc, 3)
+                self.assertIn("3.6.9", doc["error"])
+                self.assert_no_pushes()
+
+    def test_doctor_health_and_token_messages_never_show_the_token(self):
+        token = "tok-health-123"
+        server = "https://a.example/" + token
+        os.environ["ENGRAM_BRIDGE_TOKEN_A"] = token
+        self.write_config([self.target("alpha", "tA", ["a"], server=server)])
+        self.set("tA cloud status", status_out(server, True))
+        for kind in ("health", "pull"):
+            self.http_override[(server, kind)] = (503, "unavailable at " + server)
+        with mock.patch("engram_bridge.doctor.schedule.check", return_value=("warn", "not installed")):
+            rc, out, err = self.cli("doctor", "--json")
+        self.assertEqual(rc, 1)
+        self.assertNotIn(token, out + err)
 
     def test_doctor_with_invalid_config_still_hides_token_variables(self):
         self.write_config([dict(self.target("alpha", "tA", ["a"]), store=self.src),

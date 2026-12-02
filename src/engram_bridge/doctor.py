@@ -78,13 +78,15 @@ def run(cfg_path):
                     add("target.server", t.name, "fail", "store reports server %r, expected %r" % tuple(shown))
             except BridgeError as ex:
                 add("target.server", t.name, "fail", str(ex))
-        add("target.server_health", t.name, *_status(*cloud.health(t.server)))
+        health, health_message = _status(*cloud.health(t.server))
+        add("target.server_health", t.name, health, eg.redact(health_message, [token]))
         if token_error:
             add("target.token", t.name, "fail", token_error)
         elif not t.token:
             add("target.token", t.name, "warn", "no token configured (server without auth)")
         else:
             ok, message = cloud.probe_token(t.server, token, t.projects[0] if t.projects else PROBE_PROJECT)
+            message = eg.redact(message, [token])
             if not ok:
                 add("target.token", t.name, "fail", message)
             elif "env" in t.token and sched_status == "ok":
@@ -97,7 +99,7 @@ def run(cfg_path):
         problems = []
         for p in t.projects:
             try:
-                if not eg.parse_enrollment(eng.run(t.store, ["cloud", "status", "--project", p], hide=[token])):
+                if not eg.parse_enrollment(eng.run(t.store, ["cloud", "status", "--project", p], hide=[token]), p):
                     problems.append("%s is not enrolled in the target store" % p)
                 if bridge.source_enrolled(eng, cfg, p):
                     problems.append("%s is enrolled in the source store's cloud" % p)
