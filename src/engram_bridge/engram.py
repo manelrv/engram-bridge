@@ -88,9 +88,10 @@ class Engram:
             env["ENGRAM_CLOUD_TOKEN"] = token
         return env
 
-    def run(self, store, args, token=None):
-        """Run engram against `store`. The token is exposed to this call only. Returns stdout+stderr."""
-        hidden = [token] if token else []
+    def run(self, store, args, token=None, hide=()):
+        """Run engram against `store`. The token is exposed to this call only; it and the `hide` values are
+        redacted from any diagnostic. Returns stdout+stderr."""
+        hidden = [t for t in (token, *hide) if t]
         name = " ".join(args[:2]) if args[0] == "cloud" else args[0]
         try:
             p = subprocess.run([self.bin, *args], env=self.env(store, token), capture_output=True,

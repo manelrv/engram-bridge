@@ -320,6 +320,20 @@ class Run(Base):
         self.assertEqual(self.steps("tA"), ["status"])
         self.assertEqual(self.calls("src"), [])
 
+    def test_status_output_never_shows_the_token(self):
+        os.environ["ENGRAM_BRIDGE_TOKEN_A"] = TOKEN
+        echoed = "Cloud status: configured\nServer: https://u:%s@a.example\n" % TOKEN
+        for rc_status in (17, 0):  # a failed status, and a successful one reporting another server
+            self.set("tA cloud status", echoed, rc=rc_status)
+            for args in (("run", "--target", "alpha"), ("add", "c", "--target", "alpha"), ("doctor",)):
+                with self.subTest(rc=rc_status, args=args), \
+                        mock.patch("engram_bridge.doctor.schedule.check", return_value=("warn", "not installed")):
+                    rc, out, err = self.cli(*args, "--json")
+                    self.assertNotEqual(rc, 0)
+                    self.assertNotIn(TOKEN, out + err)
+            with open(os.path.join(self.cfgdir, "state.json")) as f:
+                self.assertNotIn(TOKEN, f.read())
+
     def test_add_checks_the_server_immediately_before_enrolling(self):
         rc, _, _ = self.cli_json("add", "c", "--target", "alpha")
         self.assertEqual(rc, 0)
