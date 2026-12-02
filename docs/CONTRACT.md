@@ -60,11 +60,19 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 | `engram-bridge status` | Last result per project. |
 | `engram-bridge doctor` | Environment checks (engram binary/version, stores, servers, tokens, schedule). |
 | `engram-bridge install-schedule [--interval MINUTES]` / `uninstall-schedule` | launchd agent (macOS) or systemd user timer (Linux). |
+| `engram-bridge project [--cwd DIR]` | The Engram project name for DIR (default: current directory), as Engram itself resolves it, plus the target it routes to. |
 | `engram-bridge version` | Tool version and supported Engram range. |
 
 ### Exit codes
 
 `0` success · `1` at least one project failed · `2` usage or configuration error · `3` safety refusal (nothing pushed).
+
+- `run`: if any target or project was refused for safety, the exit code is `3` even when other projects failed with `1`;
+  refused items appear as failed results with their reason.
+- `remove` of a project that is not listed, `target remove` of an unknown target, and `run --project` with a project
+  that is not listed exit `2`.
+- `doctor` exits `1` when any check is `fail`, `2` when the configuration itself is invalid, otherwise `0`.
+- Under `--json`, every error still prints one JSON document on stdout: `{"contract": 1, "ok": false, "error": "…"}`.
 
 ### JSON shapes
 
@@ -89,6 +97,14 @@ Every JSON document has `"contract": 1`.
   {"target": "personal", "project": "a", "ok": false, "imported": 0, "updated": 0, "skipped": 0,
    "remirrored": false, "pending_remirror": true, "error": "engram sync exited 1: …"}]}
 ```
+
+`project`:
+```json
+{"contract": 1, "project": "my-side-project", "source": "git_root", "directory": "/path/to/repo", "target": "personal"}
+```
+`project` is resolved with `engram projects alias resolve --cwd DIR` against the source store (honouring Engram's own
+aliases); `source` is Engram's candidate source (`git_root`, `unknown`, …); `target` is `null` when the project is not
+routed. When Engram cannot resolve a project (`source` = `unknown`), the command exits `2`.
 
 `doctor`:
 ```json
