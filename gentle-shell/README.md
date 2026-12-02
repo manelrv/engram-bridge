@@ -35,14 +35,16 @@ is not verifiable before the repository is public.
 | `/engram-route remove` | `engram-bridge remove <project>` (data is never deleted). |
 | `/engram-route sync` | `engram-bridge run --project <project>`; `sync --all` runs every routed project. |
 
-Every subcommand accepts `--project NAME` to override the project.
+`--project NAME` overrides the current project for status, add, remove, or sync. `--all` is only valid with `sync`, is mutually exclusive with `--project`, and neither flag may be repeated.
 
-**Current project rule:** unless `--project NAME` is given, the package runs `engram-bridge project --cwd <Pi cwd> --json`
-and uses the returned `project` (resolved by Engram itself, so its aliases and git-root rules apply) and `target` (shown in the
-table). If the engine exits `2` (Engram cannot resolve a project for that directory) the command stops and asks you to use
-`--project <name>`. With `--project NAME` the engine's `project` command is not called. Names must match
-`^[A-Za-z0-9][A-Za-z0-9._-]*$` and targets `^[a-z0-9][a-z0-9_-]{0,31}$` (engine output is validated too); invalid values never
-reach a mutating command.
+**Current project rule:** `--project NAME` uses the given name and `sync --all` does not need a project lookup. Otherwise,
+the package runs `engram-bridge project --cwd <Pi cwd> --json` and uses the returned `project` (resolved by Engram itself,
+so its aliases and git-root rules apply) and `target` (shown in the table). If Engram cannot resolve a project (exit `2`),
+the package asks you to use `--project <name>`. Names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` and targets
+`^[a-z0-9][a-z0-9_-]{0,31}$`; invalid values never reach a mutating command.
+
+The package only consumes JSON with `contract: 1`. An unsupported project response stops the command before mutation.
+An unsupported response to an operation already sent is not confirmation of success.
 
 ### Failure notice at session start
 

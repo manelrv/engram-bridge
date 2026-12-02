@@ -191,6 +191,56 @@ test("engine missing: command notifies 'engram-bridge not installed'", async () 
   } finally { if (saved === undefined) delete process.env.ENGRAM_BRIDGE_BIN; else process.env.ENGRAM_BRIDGE_BIN = saved; }
 });
 
+test("flags must belong to the subcommand and cannot be repeated", async () => {
+  const e = env({});
+  try {
+    const { cmd, notes, ctx } = load();
+    const args = ["--all", "add personal --all", "remove --all", "sync --all --all",
+      "add personal --project alpha --project beta"];
+    for (const arg of args) await cmd.handler(arg, ctx());
+    assert.deepEqual(e.allCalls(), []);
+    assert.deepEqual(notes.map(({ l }) => l), args.map(() => "error"));
+    for (const { m } of notes) assert.match(m, /Usage:/);
+  } finally { e.done(); }
+});
+
+test("an unsupported project contract never dispatches a mutation", async () => {
+  for (const contract of [99, "1", undefined]) {
+    const e = env({ project: { stdout: { contract, project: "alpha", target: "personal" } } });
+    try {
+      const { cmd, notes, ctx } = load();
+      for (const arg of ["add personal", "remove", "sync"]) await cmd.handler(arg, ctx());
+      assert.deepEqual(e.allCalls(), Array.from({ length: 3 }, () => ["project", "--cwd", "/home/u/work/alpha", "--json"]));
+      assert.deepEqual(notes.map(({ l }) => l), ["error", "error", "error"]);
+      for (const { m } of notes) assert.match(m, /unsupported JSON contract/);
+    } finally { e.done(); }
+  }
+});
+
+test("project exit 2 keeps the --project hint without trusting incompatible JSON", async () => {
+  const e = env({ project: { code: 2, stdout: { contract: 99, error: "untrusted detail" } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add personal", ctx());
+    assert.deepEqual(e.allCalls(), [["project", "--cwd", "/home/u/work/alpha", "--json"]]);
+    assert.deepEqual(notes, [{ l: "error", m: "Engram cannot resolve a project for this directory. Use --project <name>." }]);
+  } finally { e.done(); }
+});
+
+test("unsupported contracts are not rendered as trusted data or mutation success", async () => {
+  const incompatible = { contract: 99, ok: true, targets: LIST.targets };
+  const e = env({ list: { stdout: incompatible }, add: { stdout: incompatible } });
+  try {
+    const { cmd, notes, ctx } = load();
+    assert.equal(await cmd.getArgumentCompletions("add "), null);
+    await cmd.handler("--project alpha", ctx());
+    await cmd.handler("add personal --project alpha", ctx());
+    assert.deepEqual(e.allCalls().map(([verb]) => verb).sort(), ["add", "list", "list", "status"]);
+    assert.deepEqual(notes.map(({ l }) => l), ["error", "error"]);
+    for (const { m } of notes) assert.match(m, /unsupported JSON contract/);
+  } finally { e.done(); }
+});
+
 test("unknown subcommand -> usage, no engine call", async () => {
   const e = env({});
   try {

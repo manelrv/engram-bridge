@@ -21,6 +21,10 @@ function parseArgs(raw) {
   const out = { positional: [], all: false, project: undefined, error: null };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    if ((t === "--all" && out.all) || (t === "--project" && out.project !== undefined)) {
+      out.error = `Repeated option '${t}'. ${USAGE}`;
+      return out;
+    }
     if (t === "--all") out.all = true;
     else if (t === "--project") {
       const v = tokens[++i];
@@ -43,10 +47,11 @@ async function resolveProject(parsed, ctx) {
   if (parsed.project) return { project: parsed.project };
   const r = await runEngine(["project", "--cwd", String(ctx.cwd ?? ""), "--json"], QUERY_TIMEOUT_MS);
   if (r.code === 2) {
-    const detail = clean(r.json?.error);
+    // Never show text from a response whose contract version was not verified.
+    const detail = r.unsupportedContract ? "" : clean(r.json?.error);
     return { unresolved: true, error: `Engram cannot resolve a project for this directory${detail ? ` (${detail})` : ""}. ${USE_PROJECT}` };
   }
-  if (r.code !== 0) return { error: engineError(r, "project") };
+  if (r.unsupportedContract || r.code !== 0) return { error: engineError(r, "project") };
   const { project, target } = r.json ?? {};
   if (typeof project !== "string" || !PROJECT_RE.test(project) || !(target === null || (typeof target === "string" && TARGET_RE.test(target)))) {
     return { error: `engram-bridge project returned an unexpected result. ${USE_PROJECT}` };
@@ -57,6 +62,7 @@ async function resolveProject(parsed, ctx) {
 function engineError(r, what) {
   if (r.missing) return NOT_INSTALLED;
   if (r.timedOut) return `engram-bridge ${what} timed out.`;
+  if (r.unsupportedContract) return `engram-bridge ${what} returned an unsupported JSON contract (expected v1); result not verified.`;
   const detail = clean(r.json?.error);
   const base = r.code === 3 ? `engram-bridge refused ${what} (safety check, nothing pushed)`
     : r.code === 2 ? `engram-bridge ${what}: usage or configuration error (run 'engram-bridge doctor')`
@@ -101,7 +107,7 @@ async function showStatus(parsed, ctx) {
 
 async function mutate(verb, argv, okMessage, ctx) {
   const r = await runEngine(argv, QUERY_TIMEOUT_MS);
-  if (r.code === 0) ctx.ui.notify(okMessage, "info");
+  if (r.code === 0 && !r.unsupportedContract) ctx.ui.notify(okMessage, "info");
   else ctx.ui.notify(engineError(r, verb), "error");
 }
 
@@ -130,6 +136,7 @@ async function handler(args, ctx) {
   const [sub, ...rest] = parsed.positional;
   if (sub !== undefined && !SUBCOMMANDS.includes(sub)) return ctx.ui.notify(`Unknown subcommand '${clean(sub, 40)}'. ${USAGE}`, "error");
 
+  if (parsed.all && sub !== "sync") return ctx.ui.notify(USAGE, "error");
   if (sub === "sync") {
     if (rest.length || (parsed.all && parsed.project)) return ctx.ui.notify(USAGE, "error");
     return sync(parsed, ctx);

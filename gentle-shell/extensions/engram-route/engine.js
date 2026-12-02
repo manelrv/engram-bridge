@@ -11,18 +11,23 @@ export function engineBin() {
 
 /**
  * Run the engine. Never rejects.
- * @returns {Promise<{missing:boolean, timedOut:boolean, code:number|null, json:any}>}
- * `json` is the parsed stdout document or null. stderr is deliberately dropped.
+ * @returns {Promise<{missing:boolean, timedOut:boolean, code:number|null, json:any, unsupportedContract:boolean}>}
+ * `json` is the parsed contract v1 document or null. stderr is deliberately dropped.
  */
 export function runEngine(args, timeoutMs) {
   return new Promise((resolve) => {
     execFile(engineBin(), args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       let json = null;
-      try { json = JSON.parse(stdout); } catch { /* not JSON */ }
+      let unsupportedContract = false;
+      try {
+        const doc = JSON.parse(stdout);
+        if (doc?.contract === 1) json = doc;
+        else unsupportedContract = true;
+      } catch { /* not JSON */ }
       const missing = !!err && (err.code === "ENOENT" || err.code === "EACCES");
       const timedOut = !!err && err.killed === true;
       const code = !err ? 0 : typeof err.code === "number" ? err.code : null;
-      resolve({ missing, timedOut, code, json });
+      resolve({ missing, timedOut, code, json, unsupportedContract });
     });
   });
 }
