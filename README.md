@@ -87,7 +87,12 @@ Details: [`gentle-shell/README.md`](gentle-shell/README.md).
 
 These invariants are enforced in code and covered by tests (see [`SECURITY.md`](SECURITY.md)):
 
-- Every `engram` call gets a sanitized environment: every inherited `ENGRAM_*` variable and any configured token variable are removed (when the config is invalid, `doctor` still hides the token variable names it can read from the file); `ENGRAM_NO_UPDATE_CHECK=1`, and `ENGRAM_DATA_DIR` is set explicitly on every call that uses a store (the `engram version` check uses none). Keychain / `secret-tool` lookups run with the same variables removed, so one target's token never reaches another target's lookup.
+- Every `engram` call gets a sanitized environment:
+  - every inherited `ENGRAM_*` variable and every configured token variable is removed;
+  - `ENGRAM_NO_UPDATE_CHECK=1` is always set;
+  - `ENGRAM_DATA_DIR` is set explicitly on every call that uses a store (the storeless `engram version` check uses none).
+- When the config is invalid, `doctor` still hides the token variable names it can read from the file.
+- Keychain / `secret-tool` lookups run without `ENGRAM_*` variables or other targets' token variables.
 - A target's token reaches only calls on that target's store. Never the source, never another target.
 - The source store is used only for `export`, enrollment status and project resolution.
 - Source and target stores must be different directories. Both canonical paths and existing directory identities are checked.
