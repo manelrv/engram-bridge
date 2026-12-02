@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "source": { "store": "~/.engram" },
+  "targets": [
+    {
+      "name": "personal",
+      "store": "~/.engram-personal",
+      "server": "https://engram.example.com",
+      "token": { "keychain": { "service": "engram-bridge/personal" } },
+      "projects": ["my-side-project"]
+    }
+  ]
+}

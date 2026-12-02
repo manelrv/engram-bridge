@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "source": { "store": "~/.engram" },
+  "targets": [
+    {
+      "name": "client-a",
+      "store": "~/.engram-client-a",
+      "server": "https://engram.client-a.example.com",
+      "token": { "keychain": { "service": "engram-bridge/client-a" } },
+      "projects": ["work-api", "work-web"]
+    },
+    {
+      "name": "client-b",
+      "store": "~/.engram-client-b",
+      "server": "https://engram.client-b.example.com",
+      "token": { "secret_tool": { "attributes": { "service": "engram-bridge", "target": "client-b" } } },
+      "projects": ["billing-service"]
+    },
+    {
+      "name": "lab",
+      "store": "~/.engram-lab",
+      "server": "http://127.0.0.1:18080",
+      "token": { "env": "ENGRAM_BRIDGE_LAB_TOKEN" },
+      "projects": []
+    }
+  ]
+}

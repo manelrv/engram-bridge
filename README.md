@@ -1,9 +1,119 @@
 # engram-bridge
 
-> Unofficial companion tool for [Engram](https://github.com/Gentleman-Programming/engram). Not affiliated with or
-> endorsed by the Engram maintainers.
+Route selected [Engram](https://github.com/Gentleman-Programming/engram) projects to a **second store and cloud**, from a single local Engram store.
 
-Route selected Engram projects to a **second store and cloud**: keep work memories in your company's Engram Cloud and
-personal projects in your own, from a single local Engram store.
+> **Unofficial.** engram-bridge is a community companion tool. It is not affiliated with, endorsed by, or supported by the Engram maintainers.
 
-Work in progress. See [`docs/CONTRACT.md`](docs/CONTRACT.md) for the interface.
+## Why
+
+An Engram store replicates to **one** cloud. If you keep work memories in a company cloud and personal projects in your own (or one cloud per client), a single store cannot split them. Per-project routing was requested upstream in [Gentleman-Programming/engram#392](https://github.com/Gentleman-Programming/engram/issues/392) and closed as wontfix, so this tool does the routing outside Engram, using only Engram's public CLI.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Source store<br/>~/.engram] -- "engram export --project" --> B[(export file<br/>private temp dir)]
+  B -- "engram import" --> C[Target store<br/>~/.engram-personal]
+  C -- "engram sync --cloud" --> D[(Target cloud<br/>engram.example.com)]
+```
+
+Per listed project, `engram-bridge run` does:
+
+1. Refuse if the source store's own cloud has the project enrolled.
+2. `export` the project from the **source** store (the source is only ever read).
+3. `import` it into the **target** store, with that target's token only.
+4. `sync --cloud --project` from the target store to the target cloud.
+5. If the import updated existing records, run `cloud upgrade remirror` (see [Limitations](#limitations)); retried on later runs until it succeeds.
+
+A project belongs to at most one target. Everything is driven by one JSON config file ([`docs/guide.md`](docs/guide.md)).
+
+## Quick start
+
+Requirements: Python 3.11+, the `engram` CLI 3.7.x on `PATH`, a reachable Engram cloud server for each target.
+
+```bash
+# 1. install
+uv tool install git+https://github.com/manelrv/engram-bridge
+#    or: pipx install git+https://github.com/manelrv/engram-bridge
+
+# 2. create the config; the source is the store your agents write to
+engram-bridge init --source ~/.engram
+
+# 3. prepare the target store once, then store its token
+ENGRAM_DATA_DIR=~/.engram-personal engram cloud config --server https://engram.example.com
+```
+
+Store the target's token with **one** backend and register the target with the matching flag:
+
+```bash
+# macOS Keychain (prompts for the token; -w without a value reads it interactively)
+security add-generic-password -a "$USER" -s engram-bridge/personal -w
+engram-bridge target add personal --store ~/.engram-personal \
+  --server https://engram.example.com --token-keychain engram-bridge/personal
+
+# Linux Secret Service (prompts for the token)
+secret-tool store --label="engram-bridge personal" service engram-bridge target personal
+engram-bridge target add personal --store ~/.engram-personal \
+  --server https://engram.example.com --token-secret-tool service=engram-bridge target=personal
+
+# Any OS: environment variable (not available to scheduled runs unless the variable is in the unit's environment)
+engram-bridge target add personal --store ~/.engram-personal \
+  --server https://engram.example.com --token-env MY_TARGET_TOKEN
+```
+
+Omit the token flag for a server without auth. Then:
+
+```bash
+engram-bridge add my-side-project --target personal   # enroll + route a project
+engram-bridge run                                      # bridge now (--dry-run to preview)
+engram-bridge doctor                                   # check engram, servers, tokens, schedule
+engram-bridge install-schedule                         # launchd (macOS) / systemd user timer (Linux), every 30 min
+```
+
+Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `target remove NAME`, `uninstall-schedule`, `version`. Every command accepts `--json` and `--config PATH`. Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+
+## Gentle Shell
+
+A Gentle Shell (Pi) package adds `/engram-route` (list, add, remove, sync, plus a warning at session start when a sync failed). It only runs the `engram-bridge` CLI; no model calls, no tokens.
+
+```bash
+gentle-shell install git:github.com/manelrv/engram-bridge
+```
+
+Details: [`gentle-shell/README.md`](gentle-shell/README.md).
+
+## Safety guards
+
+These invariants are enforced in code and covered by tests (see [`SECURITY.md`](SECURITY.md)):
+
+- Every `engram` call gets a sanitized environment: inherited `ENGRAM_URL`, `ENGRAM_CLOUD_SERVER`, `ENGRAM_CLOUD_TOKEN`, `ENGRAM_CLOUD_SYNC`, `ENGRAM_PORT`, `ENGRAM_DATA_DIR` and any configured token variable are removed; `ENGRAM_DATA_DIR` is set explicitly and `ENGRAM_NO_UPDATE_CHECK=1`.
+- A target's token reaches only calls on that target's store. Never the source, never another target.
+- The source store is used only for `export`, enrollment status and project resolution.
+- Source and target stores must be different directories (compared with `realpath`); aliases are refused.
+- Before any push or enroll, the target store must report **exactly one** `Server:` line equal to the configured server.
+- A project already enrolled in the source store's cloud is refused; if that cannot be determined, it is refused too (fail closed).
+- Tokens are redacted from every error, diagnostic and state entry **before** truncation.
+- Project names are validated against `^[A-Za-z0-9][A-Za-z0-9._-]*$`, including hand-edited configs.
+- A pending remirror is retried on each run until it succeeds.
+- The config and state files are written atomically with mode 0600 (directory 0700). Scheduled unit files never contain tokens.
+
+## Limitations
+
+- **Deletes are not propagated.** Hard-deleted observations and deleted prompts are not removed from the target. `remove` never deletes data either.
+- **Revision history is not propagated.** Only current records travel through export/import.
+- **Updates cost a full re-push.** When an import updates existing records, `remirror` re-pushes a full project chunk to the target cloud.
+- **Text parsing.** Some fields exist only in Engram's human-readable output (`Server:`, `Project enrollment:`, `Versions:`, `N imported, M updated, K skipped`). The supported Engram range is `>=3.7,<4`; unknown or ambiguous output makes the tool fail closed rather than guess. Machine-readable output has been proposed upstream (see [`docs/engram-392-comment.md`](docs/engram-392-comment.md), a draft).
+- The target server must run Engram 3.7+ as well; `doctor` reports `target.server_version`.
+
+## Compatibility
+
+| Component | Supported |
+|---|---|
+| OS | macOS (launchd, Keychain), Linux (systemd user timer, `secret-tool`) |
+| Python | 3.11, 3.12, 3.13 (standard library only) |
+| Engram CLI and server | 3.7.x (`>=3.7,<4`) |
+| Gentle Shell package | Node >= 22 for its tests only |
+
+## Contributing and license
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md). Changes: [`CHANGELOG.md`](CHANGELOG.md). Licensed under the [MIT License](LICENSE).

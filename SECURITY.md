@@ -1,0 +1,42 @@
+# Security
+
+## Threat model
+
+engram-bridge copies memories between Engram stores and pushes them to cloud servers using bearer tokens. Two things matter most:
+
+| Threat | Impact | Defense |
+|---|---|---|
+| **Misrouting**: a private project reaches the wrong cloud (for example a work cloud), or a token reaches the wrong server. | Private memories disclosed to a third party. | Guards below. |
+| **Token leakage** into logs, state, unit files, process environments of other calls, or JSON output. | Credential theft. | Redaction, per-call environment, 0600 files. |
+
+Trust assumptions: the local user account, the `engram` binary and the OS secret store are trusted. The target server is trusted with the data you route to it.
+
+## Guarantees and their tests
+
+| Guarantee | Tests |
+|---|---|
+| Sanitized environment on every `engram` call (`ENGRAM_URL`, `ENGRAM_CLOUD_SERVER`, `ENGRAM_CLOUD_TOKEN`, `ENGRAM_CLOUD_SYNC`, `ENGRAM_PORT`, `ENGRAM_DATA_DIR`, `ENGRAM_BRIDGE_*` stripped; `ENGRAM_DATA_DIR` set; `ENGRAM_NO_UPDATE_CHECK=1`). | `tests/test_engram.py` (`test_sanitized_env_with_data_dir_and_no_update_check`, `test_token_injected_only_when_given`, `test_own_binary_variable_only`) |
+| A target's token only reaches calls on that target's store. | `tests/test_run.py` (`test_target_tokens_never_cross`, `test_hostile_inherited_token_never_reaches_tokenless_target`) |
+| Store aliases refused (`realpath`) before any call. | `tests/test_run.py` (`test_aliased_stores_refused_before_any_call`), `tests/test_config.py` |
+| Exactly one `Server:` line equal to the configured server before any push or enroll. | `tests/test_run.py` (`test_server_line_must_be_exact_and_single`, `test_missing_server_line_refused`) |
+| Source-cloud enrollment check, fail closed. | `tests/test_run.py` (`test_source_cloud_enrolled_project_refused`, `test_unknown_source_enrollment_fails_closed`) |
+| Tokens redacted before truncation in errors, diagnostics and state. | `tests/test_engram.py` (`test_redacts_before_truncating`, `test_failure_is_redacted_before_truncation`), `tests/test_run.py` (`test_tokens_redacted_everywhere`) |
+| Project names validated, including hand-edited configs. | `tests/test_run.py` (`test_hand_edited_project_name_rejected_at_load`) |
+| Pending remirror retried until success. | `tests/test_run.py` (`test_pending_remirror_retried_until_success`, `test_pending_survives_a_sync_failure`) |
+| Unparseable Engram output fails closed. | `tests/test_engram.py` (`*_fail_closed`, `*_unparseable_or_ambiguous_*`) |
+| Config and state files 0600, directory 0700; private export temp directory removed. | `tests/test_cli.py`, `tests/test_run.py` (`test_state_file_perms_and_other_entries_preserved`, `test_export_tmpdir_is_private_and_removed`) |
+| Scheduled unit files contain no tokens. | `tests/test_schedule.py` |
+
+Test names are listed so you can verify each claim; run `PYTHONPATH=src python3 -m unittest discover -s tests -t .`.
+
+## Out of scope
+
+- A compromised local account, `engram` binary, or OS secret store.
+- Confidentiality or integrity of the target server and the network beyond requiring `https://` (plain `http://` is accepted only for `localhost` / `127.0.0.1`).
+- Data already pushed: removing a project or target from the config does not delete anything from the target store or cloud.
+- Vulnerabilities in Engram itself; report those to the Engram project.
+- Environment-variable tokens (`--token-env`) are visible to the user's other processes by nature; prefer Keychain or `secret-tool`.
+
+## Reporting a vulnerability
+
+Use GitHub's private vulnerability reporting: on the repository, open **Security → Report a vulnerability** (a private security advisory). Please do not file public issues or post exploit details. Include the version (`engram-bridge version`), your OS, and minimal reproduction steps; never include real tokens or private memories.
