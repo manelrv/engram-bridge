@@ -198,6 +198,30 @@ test("tui move: remove then add; a failed remove never adds", async () => {
   } finally { f.done(); }
 });
 
+for (const [name, restoreFails, check] of [
+  ["restored", false, (h) => {
+    assert.ok(h.notes.some((n) => n.l === "info" && /refused/.test(n.m) && /stays in 'personal'/.test(n.m)));
+    assert.ok(!h.notes.some((n) => /unrouted/.test(n.m)));
+  }],
+  ["restore failed", true, (h) => {
+    assert.ok(h.notes.some((n) => n.l === "error" && /removed from 'personal'.*'alpha' is now unrouted; run \/engram-route add personal --project alpha/.test(n.m)));
+  }],
+]) {
+  test(`tui move: add to the new target fails after remove, compensating add (${name})`, async () => {
+    const bad = { code: 3, stdout: { contract: 1, ok: false, error: "refused" } };
+    const e = env({ add: restoreFails ? bad : OK });
+    // The add to the new target always fails; the compensating add answers per scenario.
+    const bin = process.env.ENGRAM_BRIDGE_BIN;
+    writeFileSync(bin, readFileSync(bin, "utf8").replace("let r = spec[key]", `let r = key === "add" && argv.includes("client-b") ? ${JSON.stringify(bad)} : spec[key]`));
+    try {
+      const h = harness({ select: ["Move a project", "alpha", "client-b"] });
+      await h.cmd.handler("tui", h.ctx);
+      assert.deepEqual(e.calls(), [["remove", "alpha", "--json"], ["add", "alpha", "--target", "client-b", "--json"], ["add", "alpha", "--target", "personal", "--json"]]);
+      check(h);
+    } finally { e.done(); }
+  });
+}
+
 test("tui actions with an engine reply that is not ok:true never report success", async () => {
   const e = env({ remove: { stdout: { contract: 1 } } });
   try {

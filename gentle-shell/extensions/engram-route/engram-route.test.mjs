@@ -581,3 +581,23 @@ test("legacy add keeps its notice for an exit-zero non-JSON project reply", asyn
     }]);
   } finally { e.done(); }
 });
+
+test("plain status of a failed last run with an error is byte-identical to the base rendering (no error suffix)", async () => {
+  const status = structuredClone(STATUS);
+  Object.assign(status.targets[0].projects[0].last_run, { ok: false, pending_remirror: true, error: "fixture safety refusal" });
+  const e = env({ status: { stdout: status } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx());
+    await cmd.handler("--project alpha", ctx("/x/gamma"));
+    const rows = [
+      "TARGET    PROJECT  LAST RUN",
+      "personal  * alpha  FAILED 2026-12-02T10:29:10+01:00 (0 new, 1 upd, 11 skip) pending-remirror",
+      "personal  beta     never",
+    ].join("\n");
+    assert.deepEqual(notes.map((n) => n.m), [
+      `engram-route — project: alpha → personal\n${rows}`,
+      `engram-route — project: alpha → personal\n${rows}`,
+    ]);
+  } finally { e.done(); }
+});

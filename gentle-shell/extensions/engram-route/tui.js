@@ -71,7 +71,7 @@ async function pickTarget(ctx, targets, exclude) {
 }
 
 async function showStatus(ctx, api) {
-  await api.handler("", ctx);
+  await api.panelStatus(ctx);
   const r = await runEngine(["doctor", "--json"], api.QUERY_TIMEOUT_MS);
   if (!api.validDoctor(r.json)) return ctx.ui.notify(api.engineError(r, "doctor"), "error");
   const lines = api.doctorLines(r.json);
@@ -85,7 +85,10 @@ async function moveProject(ctx, api, targets) {
   if (!to) return;
   if (!(await api.mutate("remove", ["remove", p.project, "--json"], `Project '${p.project}' removed from routing.`, ctx))) return;
   if (!(await api.mutate("add", ["add", p.project, "--target", to, "--json"], `Project '${p.project}' now routes to '${to}'. Run sync to push now.`, ctx))) {
-    ctx.ui.notify(`Project '${p.project}' is now source only; add it to '${to}' again.`, "warning");
+    // The remove succeeded: put the route back so a refused move never leaves the project unrouted.
+    const back = await api.mutate("add", ["add", p.project, "--target", p.from, "--json"],
+      `Move refused: '${p.project}' stays in '${p.from}'.`, ctx);
+    if (!back) ctx.ui.notify(`Project '${p.project}' was removed from '${p.from}' and could not be restored: '${p.project}' is now unrouted; run /engram-route add ${p.from} --project ${p.project}`, "error");
   }
 }
 

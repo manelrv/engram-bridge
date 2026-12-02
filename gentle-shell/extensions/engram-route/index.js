@@ -96,15 +96,16 @@ const validRecord = (r) => typeof r.ok === "boolean"
 const validLastRun = (lr) => lr === null || lr === undefined
   || (typeof lr === "object" && validRecord(lr) && optional(lr.time, "string"));
 
-const lastRunText = (lr) => lr == null ? "never"
-  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}${typeof lr.error === "string" && lr.error ? ` — ${clean(lr.error, 120)}` : ""}`;
+// `withError` is only for the tui panel; the plain command's output stays as it was.
+const lastRunText = (lr, withError = false) => lr == null ? "never"
+  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lr.error, 120)}` : ""}`;
 
 function table(rows) {
   const w = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
   return rows.map((r) => r.map((cell, c) => cell.padEnd(w[c])).join("  ").trimEnd()).join("\n");
 }
 
-async function showStatus(parsed, ctx) {
+async function showStatus(parsed, ctx, withError = false) {
   const [resolved, list, status] = await Promise.all([resolveProject(parsed, ctx), runEngine(["list", "--json"], QUERY_TIMEOUT_MS), runEngine(["status", "--json"], QUERY_TIMEOUT_MS)]);
   if (resolved.error && !resolved.unresolved) return ctx.ui.notify(resolved.error, "error");
   const project = resolved.project;
@@ -122,7 +123,7 @@ async function showStatus(parsed, ctx) {
   for (const t of objects(status.json.targets)) {
     for (const p of objects(t.projects)) {
       seen.add(`${t.name}/${p.name}`);
-      rows.push([t.name, (p.name === project ? "* " : "") + p.name, lastRunText(p.last_run)]);
+      rows.push([t.name, (p.name === project ? "* " : "") + p.name, lastRunText(p.last_run, withError)]);
     }
   }
   for (const t of objects(list.json.targets)) {
@@ -171,7 +172,7 @@ async function handler(args, ctx) {
   if (parsed.all && sub !== "sync") return ctx.ui.notify(USAGE, "error");
   if (sub === "tui") {
     if (rest.length || parsed.project) return ctx.ui.notify(USAGE, "error");
-    return runTui(ctx, { handler, mutate, resolveProject, validTargets, queryOk, engineError, doctorLines, validDoctor, clean, QUERY_TIMEOUT_MS });
+    return runTui(ctx, { handler, panelStatus: (c) => showStatus({ positional: [], all: false, project: undefined, error: null }, c, true), mutate, resolveProject, validTargets, queryOk, engineError, doctorLines, validDoctor, clean, QUERY_TIMEOUT_MS });
   }
   if (sub === "sync") {
     if (rest.length || (parsed.all && parsed.project)) return ctx.ui.notify(USAGE, "error");
