@@ -14,7 +14,7 @@ if (argv.includes("--token-stdin")) fs.appendFileSync(process.env.FAKE_STDIN, JS
 const spec = JSON.parse(fs.readFileSync(process.env.FAKE_SPEC, "utf8"));
 const key = argv[0] === "target" ? "target add" : argv[0];
 let r = spec[key] ?? { code: 2, stdout: "" };
-if (argv[0] === "project") {
+if (argv[0] === "project" && !spec.project) {
   const cwd = argv[argv.indexOf("--cwd") + 1];
   r = { stdout: { contract: 1, project: require("node:path").basename(cwd), source: "git_root", directory: cwd, target: null } };
 }
@@ -364,4 +364,63 @@ test("tui view log: empty log is said so; invalid replies are errors", async () 
   assert.match(levels[0][1], /empty/);
   for (const [l] of levels.slice(1)) assert.equal(l, "error");
   assert.match(levels[5][1], /cannot read x/);
+});
+
+test("target errors redact the token before truncating diagnostics", async () => {
+  const e = env({ "target add": { code: 3, stdout: { contract: 1, ok: false, error: "p".repeat(292) + TOKEN } } });
+  try {
+    const h = harness({ select: ["Add a target", "macOS Keychain"], input: ["lab", "/tmp/s", "https://lab.example.com", "engram-bridge/lab", ""], custom: [[...typed(TOKEN), "\r"]], confirm: [true] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.stdins(), [`${TOKEN}\n`]);
+    assert.deepEqual(h.notes.map((n) => n.l), ["error"]);
+    assert.ok(!h.notes[0].m.includes(TOKEN.slice(0, 8)));
+  } finally { e.done(); }
+});
+
+test("Esc in the optional Keychain account prompt cancels target setup", async () => {
+  const e = env();
+  try {
+    const h = harness({ select: ["Add a target", "macOS Keychain"], input: ["lab", "/tmp/s", "https://lab.example.com", "engram-bridge/lab", undefined], custom: [[...typed(TOKEN), "\r"]], confirm: [true] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.allCalls(), []);
+    assert.ok(!h.shown.some((s) => s.custom));
+  } finally { e.done(); }
+});
+
+test("panel rejects malformed engine envelopes and nested data", async () => {
+  const cases = [
+    ["Remove a project", "list", { ...LIST, ok: false }],
+    ["Add a project", "project", { contract: 1, ok: false, project: "gamma", source: "git_root", directory: "/x/gamma", target: null }],
+    ["Status", "status", { ...STATUS, ok: false }],
+    ["Status", "doctor", { contract: 1, ok: true, checks: {} }],
+    ["Status", "doctor", { contract: 1, ok: true, checks: [{ id: "engram.version", target: null, status: "maybe", message: {} }] }],
+    ["Status", "doctor", { contract: 1, checks: DOCTOR.checks }],
+    ["Sync all", "run", { contract: 1, results: RUN.stdout.results }],
+    ["Sync all", "run", { ...RUN.stdout, ok: false }],
+    ["View log", "log", { contract: 1, ok: true, lines: ["a"], source: {} }],
+  ];
+  for (const [action, cmd, stdout] of cases) {
+    const e = env({ [cmd]: { stdout } });
+    try {
+      const h = harness({ select: [action] });
+      await h.cmd.handler("tui", h.ctx);
+      assert.ok(h.notes.some((n) => n.l === "error"), `${cmd} must report an error`);
+      const unverified = { status: "LAST RUN", doctor: "doctor\n", run: "Sync ok", log: "log (" }[cmd];
+      if (unverified) assert.ok(!h.notes.some((n) => n.l === "info" && n.m.includes(unverified)));
+      if (cmd === "list") assert.ok(!h.shown.some((s) => s.title === "Project"));
+      if (cmd === "project") assert.ok(!h.shown.some((s) => s.options?.some((o) => o.startsWith("Current directory:"))));
+      assert.ok(!e.calls().some(([verb]) => ["add", "remove"].includes(verb)));
+    } finally { e.done(); }
+  }
+});
+
+test("panel Status includes the recorded failure reason", async () => {
+  const status = structuredClone(STATUS);
+  Object.assign(status.targets[0].projects[0].last_run, { ok: false, pending_remirror: true, error: "fixture safety refusal" });
+  const e = env({ status: { stdout: status } });
+  try {
+    const h = harness({ select: ["Status"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.match(h.notes[0].m, /fixture safety refusal/);
+  } finally { e.done(); }
 });

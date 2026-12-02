@@ -38,7 +38,7 @@ function maskedInput(ctx, title) {
 
 async function fetchTargets(ctx, api) {
   const r = await runEngine(["list", "--json"], api.QUERY_TIMEOUT_MS);
-  if (r.code !== 0 || !r.json) { ctx.ui.notify(api.engineError(r, "list"), "error"); return null; }
+  if (r.code !== 0 || !api.queryOk(r.json)) { ctx.ui.notify(api.engineError(r, "list"), "error"); return null; }
   if (!api.validTargets(r.json.targets, false)) { ctx.ui.notify("engram-bridge list returned an unexpected result", "error"); return null; }
   return r.json.targets;
 }
@@ -49,6 +49,7 @@ async function pickProject(ctx, api, targets, { routedOnly }) {
   for (const t of targets) for (const p of t.projects) options.set(`${p}  (${t.name})`, { project: p, from: t.name });
   if (!routedOnly) {
     const cur = await api.resolveProject({}, ctx);
+    if (cur.error && !cur.unresolved) { ctx.ui.notify(cur.error, "error"); return null; }
     if (cur.project) options.set(`Current directory: ${cur.project}`, { project: cur.project });
     options.set("Type a name…", { typed: true });
   }
@@ -72,7 +73,7 @@ async function pickTarget(ctx, targets, exclude) {
 async function showStatus(ctx, api) {
   await api.handler("", ctx);
   const r = await runEngine(["doctor", "--json"], api.QUERY_TIMEOUT_MS);
-  if (!r.json) return ctx.ui.notify(api.engineError(r, "doctor"), "error");
+  if (!api.validDoctor(r.json)) return ctx.ui.notify(api.engineError(r, "doctor"), "error");
   const lines = api.doctorLines(r.json);
   ctx.ui.notify(`doctor\n${lines.join("\n") || "(no checks)"}`, lines.some((l) => l.startsWith("fail")) ? "warning" : "info");
 }
@@ -112,7 +113,9 @@ async function addTarget(ctx, api) {
     const service = await ask(ctx, "Keychain service", `engram-bridge/${name}`);
     if (!service) return;
     if (!KEYCHAIN_VALUE_RE.test(service)) return bad("Invalid keychain service (letters, digits and . _ ~ + / = : @ -).");
-    const account = await ask(ctx, "Keychain account (empty = your user)", "");
+    const rawAccount = await ctx.ui.input("Keychain account (empty = your user)", "");
+    if (rawAccount === undefined) return ctx.ui.notify("Cancelled.", "info");
+    const account = String(rawAccount ?? "").trim();
     if (account && !KEYCHAIN_VALUE_RE.test(account)) return bad("Invalid keychain account (letters, digits and . _ ~ + / = : @ -).");
     tokenArgs = ["--token-keychain", service, ...(account ? ["--token-keychain-account", account] : [])];
     where = `Keychain service ${service}`;
@@ -135,12 +138,12 @@ async function addTarget(ctx, api) {
   const argv = ["target", "add", name, "--store", store, "--server", server, ...tokenArgs, "--token-stdin", "--json"];
   const r = await runEngine(argv, api.QUERY_TIMEOUT_MS, `${token}\n`);
   if (r.code === 0 && r.json?.ok === true) return ctx.ui.notify(`Target '${name}' added.`, "info");
-  ctx.ui.notify(api.engineError(r, "target add").split(token).join("[redacted]"), "error");
+  ctx.ui.notify(api.engineError(r, "target add", token), "error");
 }
 
 async function viewLog(ctx, api) {
   const r = await runEngine(["log", "--json"], api.QUERY_TIMEOUT_MS);
-  if (r.code !== 0 || r.json?.ok !== true || !Array.isArray(r.json.lines) || !r.json.lines.every((l) => typeof l === "string")) {
+  if (r.code !== 0 || r.json?.ok !== true || typeof r.json.source !== "string" || !Array.isArray(r.json.lines) || !r.json.lines.every((l) => typeof l === "string")) {
     return ctx.ui.notify(api.engineError(r, "log"), "error");
   }
   const lines = r.json.lines.map((l) => l.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, " "));

@@ -52,7 +52,7 @@ async function resolveProject(parsed, ctx) {
     const detail = r.unsupportedContract ? "" : clean(r.json?.error);
     return { unresolved: true, error: `Engram cannot resolve a project for this directory${detail ? ` (${detail})` : ""}. ${USE_PROJECT}` };
   }
-  if (r.unsupportedContract || r.code !== 0) return { error: engineError(r, "project") };
+  if (r.unsupportedContract || r.code !== 0 || !queryOk(r.json)) return { error: engineError(r, "project") };
   const { project, target } = r.json ?? {};
   if (typeof project !== "string" || !PROJECT_RE.test(project) || !(target === null || (typeof target === "string" && TARGET_RE.test(target)))) {
     return { error: `engram-bridge project returned an unexpected result. ${USE_PROJECT}` };
@@ -60,10 +60,15 @@ async function resolveProject(parsed, ctx) {
   return { project, target };
 }
 
-function engineError(r, what) {
+// Query replies (list, status, project) carry no `ok` on success; one that is present must be true.
+const queryOk = (json) => json != null && (json.ok === undefined || json.ok === true);
+
+/** `secret`, when given, is removed from the engine's text before it is truncated. */
+function engineError(r, what, secret) {
   if (r.missing) return NOT_INSTALLED;
   if (r.timedOut) return `engram-bridge ${what} timed out.`;
-  const detail = clean(r.json?.error);
+  const raw = String(r.json?.error ?? "");
+  const detail = clean(secret ? raw.split(secret).join("[redacted]") : raw);
   const base = r.code === 3 ? `engram-bridge refused ${what} (a safety check stopped it before the next write)`
     : r.code === 2 ? `engram-bridge ${what}: usage or configuration error (run 'engram-bridge doctor')`
     : r.code === 1 ? `engram-bridge ${what} failed`
@@ -92,7 +97,7 @@ const validLastRun = (lr) => lr === null || lr === undefined
   || (typeof lr === "object" && validRecord(lr) && optional(lr.time, "string"));
 
 const lastRunText = (lr) => lr == null ? "never"
-  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}`;
+  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}${typeof lr.error === "string" && lr.error ? ` — ${clean(lr.error, 120)}` : ""}`;
 
 function table(rows) {
   const w = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
@@ -104,7 +109,7 @@ async function showStatus(parsed, ctx) {
   if (resolved.error && !resolved.unresolved) return ctx.ui.notify(resolved.error, "error");
   const project = resolved.project;
   for (const [r, what] of [[list, "list"], [status, "status"]]) {
-    if (r.code !== 0 || !r.json) return ctx.ui.notify(engineError(r, what), "error");
+    if (r.code !== 0 || !queryOk(r.json)) return ctx.ui.notify(engineError(r, what), "error");
     if (!validTargets(r.json.targets, what === "status")) return ctx.ui.notify(`engram-bridge ${what} returned an unexpected result`, "error");
   }
   const targetName = resolved.target !== undefined ? resolved.target
@@ -144,10 +149,11 @@ async function sync(parsed, ctx) {
   }
   const r = await runEngine(argv, RUN_TIMEOUT_MS);
   const results = r.json?.results;
-  if (!Array.isArray(results)) return ctx.ui.notify(engineError(r, "sync"), "error");
+  if (!Array.isArray(results) || typeof r.json.ok !== "boolean") return ctx.ui.notify(engineError(r, "sync"), "error");
   if (!results.every((x) => x !== null && typeof x === "object" && typeof x.target === "string" && typeof x.project === "string" && validRecord(x))) {
     return ctx.ui.notify("engram-bridge sync returned an unexpected result", "error");
   }
+  if (r.code === 0 && r.json.ok !== true) return ctx.ui.notify("engram-bridge sync returned an unexpected result", "error");
   if (results.length === 0) return ctx.ui.notify("Nothing to sync (no routed projects matched).", r.code === 0 ? "info" : "error");
   const lines = results.map((x) => x.ok === true
     ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)`
@@ -165,7 +171,7 @@ async function handler(args, ctx) {
   if (parsed.all && sub !== "sync") return ctx.ui.notify(USAGE, "error");
   if (sub === "tui") {
     if (rest.length || parsed.project) return ctx.ui.notify(USAGE, "error");
-    return runTui(ctx, { handler, mutate, resolveProject, validTargets, engineError, doctorLines, clean, QUERY_TIMEOUT_MS });
+    return runTui(ctx, { handler, mutate, resolveProject, validTargets, queryOk, engineError, doctorLines, validDoctor, clean, QUERY_TIMEOUT_MS });
   }
   if (sub === "sync") {
     if (rest.length || (parsed.all && parsed.project)) return ctx.ui.notify(USAGE, "error");
@@ -200,6 +206,11 @@ async function getArgumentCompletions(prefix) {
     return items.length ? items : null;
   } catch { return null; }
 }
+
+// v1 doctor reply: boolean `ok` and a list of well-formed checks (documented status set).
+const validDoctor = (json) => typeof json?.ok === "boolean" && Array.isArray(json.checks) && json.checks.every((c) =>
+  c !== null && typeof c === "object" && typeof c.id === "string" && ["ok", "warn", "fail"].includes(c.status)
+  && typeof c.message === "string" && (c.target === null || typeof c.target === "string"));
 
 // Doctor checks as one line each; malformed entries are skipped.
 function doctorLines(json) {
