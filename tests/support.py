@@ -39,7 +39,13 @@ if isinstance(r, list):  # a sequence: one reply per call, the last one repeats
     counters[best] = i + 1
     json.dump(counters, open(cp, "w"))
     r = r[min(i, len(r) - 1)]
-sys.stdout.write(r.get("out", "").replace("{project}", project))
+if "hex" in r:  # raw bytes, for output that is not valid UTF-8
+    sys.stdout.flush()
+    sys.stdout.buffer.write(bytes.fromhex(r["hex"]))
+else:
+    sys.stdout.write(r.get("out", "").replace("{project}", project))
+sys.stdout.flush()
+sys.stderr.write(r.get("err", ""))
 sys.exit(r.get("rc", 0))
 '''
 
@@ -114,8 +120,13 @@ class Base(unittest.TestCase):
             return 401, "unauthorized: unknown token"
         return 200, json.dumps({"version": 2, "chunks": []})
 
-    def set(self, key, out="", rc=0):
-        self.canned[key] = {"out": out, "rc": rc}
+    def set(self, key, out="", rc=0, err=""):
+        self.canned[key] = {"out": out, "rc": rc, "err": err}
+        with open(os.path.join(self.stub, "canned.json"), "w") as f:
+            json.dump(self.canned, f)
+
+    def set_raw(self, key, data, rc=0):
+        self.canned[key] = {"hex": data.hex(), "rc": rc}
         with open(os.path.join(self.stub, "canned.json"), "w") as f:
             json.dump(self.canned, f)
 

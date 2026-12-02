@@ -99,7 +99,7 @@ class TargetCmds(Base):
 
     def test_add_no_configure_store_skips_engram(self):
         self.assertEqual(self.add("alpha", "tA", "--no-configure-store")[0], 0)
-        self.assertEqual(self.log(), [])
+        self.assertEqual([r["argv"] for r in self.log()], [["version"]])  # only the version gate
         self.assertEqual(self.load()["targets"][0]["server"], "https://a.example")
 
     def test_add_requires_exact_server_line_after_configuring(self):

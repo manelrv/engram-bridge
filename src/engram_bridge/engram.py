@@ -54,7 +54,7 @@ def parse_import(out):
 
 
 def parse_cli_version(out):
-    m = re.match(r"\s*engram v?(\d+\.\d+(?:\.\d+)?)", out)
+    m = re.fullmatch(r"\s*engram v?(\d+\.\d+(?:\.\d+)?)(?:-[0-9A-Za-z.]+)?\s*", out)  # whole output, one version
     if not m:
         raise ParseError("cannot read the engram version")
     return m.group(1)
@@ -94,10 +94,12 @@ class Engram:
         name = " ".join(args[:2]) if args[0] == "cloud" else args[0]
         try:
             p = subprocess.run([self.bin, *args], env=self.env(store, token), capture_output=True,
-                               text=True, timeout=TIMEOUT)
-        except (OSError, subprocess.TimeoutExpired) as ex:
+                               encoding="utf-8", errors="replace", timeout=TIMEOUT)  # bad bytes fail parsing, not Python
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as ex:
             raise BridgeError(redact("engram %s failed to run: %s" % (name, ex), hidden))
-        out = (p.stdout or "") + (p.stderr or "")
+        stdout, stderr = p.stdout or "", p.stderr or ""
+        # Keep stderr on its own lines so it can never complete a stdout line the parsers read.
+        out = stdout + ("\n" if stdout and stderr and not stdout.endswith("\n") else "") + stderr
         if p.returncode != 0:
             raise BridgeError("engram %s exited %d: %s" % (name, p.returncode, redact(out.strip(), hidden)[-300:]))
         return out

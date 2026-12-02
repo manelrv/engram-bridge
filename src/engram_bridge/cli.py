@@ -154,9 +154,9 @@ def cmd_target_add(args, out):
     raw["targets"].append(t)
     new_cfg = cfgmod.validate(raw)
     new = new_cfg.target(args.name)
+    eng = bridge.make_engram(new_cfg)
+    bridge.ensure_supported(eng)  # also with --no-configure-store: the saved target will drive writes
     if not args.no_configure_store:
-        eng = bridge.make_engram(new_cfg)
-        bridge.ensure_supported(eng)
         try:
             eng.run(new.store, ["cloud", "config", "--server", new.server])
         except BridgeError as ex:

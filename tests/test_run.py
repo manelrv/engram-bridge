@@ -391,6 +391,41 @@ class Run(Base):
                 self.assertIn("3.6.9", doc["error"])
                 self.assert_no_pushes()
 
+    def test_version_output_must_be_exactly_one_supported_version(self):
+        for out in ("engram 3.7.2broken\n", "engram 3.7.2\nengram 4.0.0\n", "warning\nengram 3.7.2\n"):
+            with self.subTest(out=out):
+                self.set("none version", out)
+                rc, _, err = self.cli_json("run")
+                self.assertEqual((rc, err), (3, ""))
+                self.assert_no_pushes()
+
+    def test_target_add_refuses_an_unsupported_engram_even_without_configuring(self):
+        self.set("none version", "engram 4.0.0\n")
+        with open(self.cfg, "rb") as f:
+            before = f.read()
+        rc, doc, _ = self.cli_json("target", "add", "gamma", "--store", os.path.join(self.tmp, "g"),
+                                   "--server", "https://g.example", "--no-configure-store")
+        self.assertEqual(rc, 3)
+        self.assertIn("4.0.0", doc["error"])
+        with open(self.cfg, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_stderr_lines_are_not_glued_to_unterminated_stdout(self):
+        out = "Cloud status: configured\nServer: %s\nServer source: cloud.json" % self.SERVERS["tA"]
+        self.set("tA cloud status", out, err="Server:https://wrong.example\n")
+        self.assertEqual(self.cli_json("run", "--target", "alpha")[0], 3)
+        self.assert_no_pushes()
+
+    def test_output_that_is_not_utf8_fails_closed_without_a_traceback(self):
+        for key, data in (("none version", b"engram 3.7.2\xff\n"),
+                          ("tA cloud status", b"Server: https://a.example\xff\n")):
+            with self.subTest(key=key):
+                self.set_raw(key, data)
+                rc, doc, err = self.cli_json("run", "--target", "alpha")
+                self.assertEqual((rc, doc["ok"], err), (3, False, ""))
+                self.assert_no_pushes()
+                self.set(key, "engram 3.7.2\n" if key == "none version" else status_out(self.SERVERS["tA"], True))
+
     def test_doctor_health_and_token_messages_never_show_the_token(self):
         token = "tok-health-123"
         server = "https://a.example/" + token
