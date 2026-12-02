@@ -1,0 +1,326 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import extension from "./index.js";
+
+// Fake engine: records argv and (for --token-stdin) stdin, one JSON line each; replies from a spec keyed by argv words.
+const FAKE = `#!/usr/bin/env node
+const fs = require("node:fs");
+const argv = process.argv.slice(2);
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(argv) + "\\n");
+if (argv.includes("--token-stdin")) fs.appendFileSync(process.env.FAKE_STDIN, JSON.stringify(fs.readFileSync(0, "utf8")) + "\\n");
+const spec = JSON.parse(fs.readFileSync(process.env.FAKE_SPEC, "utf8"));
+const key = argv[0] === "target" ? "target add" : argv[0];
+let r = spec[key] ?? { code: 2, stdout: "" };
+if (argv[0] === "project") {
+  const cwd = argv[argv.indexOf("--cwd") + 1];
+  r = { stdout: { contract: 1, project: require("node:path").basename(cwd), source: "git_root", directory: cwd, target: null } };
+}
+process.stdout.write(typeof r.stdout === "string" ? r.stdout : JSON.stringify(r.stdout));
+process.stderr.write("STDERR-LEAK\\n");
+process.exit(r.code ?? 0);
+`;
+
+const LIST = { contract: 1, targets: [
+  { name: "personal", server: "https://x", projects: ["alpha", "beta"] },
+  { name: "client-b", server: "https://y", projects: [] },
+] };
+const STATUS = { contract: 1, targets: [{ name: "personal", projects: [
+  { name: "alpha", last_run: { time: "2026-12-02T10:29:10+01:00", ok: true, imported: 0, updated: 1, skipped: 11, pending_remirror: false, error: null } },
+  { name: "beta", last_run: null },
+] }] };
+const DOCTOR = { contract: 1, ok: false, checks: [
+  { id: "engram.version", target: null, status: "ok", message: "engram 3.7.2" },
+  { id: "target.token", target: "personal", status: "fail", message: "token rejected by server" },
+] };
+const OK = { stdout: { contract: 1, ok: true } };
+const RUN = { stdout: { contract: 1, ok: true, results: [{ target: "personal", project: "alpha", ok: true, imported: 1, updated: 0, skipped: 2, remirrored: false, pending_remirror: false, error: null }] } };
+const TOKEN = "tok-SECRET-9f8e7d";
+
+function env(spec = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "engram-route-tui-"));
+  const bin = join(dir, "engram-bridge");
+  writeFileSync(bin, FAKE.replace("#!/usr/bin/env node", `#!${process.execPath}`));
+  chmodSync(bin, 0o755);
+  const files = { spec: join(dir, "spec.json"), log: join(dir, "log"), stdin: join(dir, "stdin") };
+  writeFileSync(files.spec, JSON.stringify({ list: { stdout: LIST }, status: { stdout: STATUS }, doctor: { stdout: DOCTOR, code: 1 }, add: OK, remove: OK, run: RUN, "target add": OK, ...spec }));
+  writeFileSync(files.log, ""); writeFileSync(files.stdin, "");
+  const saved = { ...process.env };
+  Object.assign(process.env, { ENGRAM_BRIDGE_BIN: bin, FAKE_SPEC: files.spec, FAKE_LOG: files.log, FAKE_STDIN: files.stdin });
+  const lines = (f) => readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  return {
+    calls: () => lines(files.log).filter((c) => !["project", "list", "status", "doctor"].includes(c[0])),
+    allCalls: () => lines(files.log),
+    stdins: () => lines(files.stdin),
+    done() {
+      for (const k of ["ENGRAM_BRIDGE_BIN", "FAKE_SPEC", "FAKE_LOG", "FAKE_STDIN"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+      rmSync(dir, { recursive: true });
+    },
+  };
+}
+
+// Scripted UI: answers are consumed in order per kind; a string answers select by label prefix.
+function harness(script, { cwd = "/x/gamma", hasUI = true, mode = "tui" } = {}) {
+  const commands = {};
+  extension({ registerCommand: (n, o) => { commands[n] = o; }, on() {} });
+  const notes = []; const shown = [];
+  const q = { select: [...(script.select ?? [])], input: [...(script.input ?? [])], confirm: [...(script.confirm ?? [])], custom: [...(script.custom ?? [])] };
+  const ui = {
+    notify: (m, l) => notes.push({ m, l }),
+    select: async (title, options) => {
+      shown.push({ title, options });
+      const a = q.select.shift();
+      if (a === undefined) return undefined;
+      const hit = options.find((o) => o.startsWith(a));
+      assert.ok(hit, `no option starting with ${JSON.stringify(a)} in ${JSON.stringify(options)}`);
+      return hit;
+    },
+    input: async (title) => { shown.push({ title }); return q.input.shift(); },
+    confirm: async (title, msg) => { shown.push({ title, msg }); return q.confirm.length ? q.confirm.shift() : false; },
+    custom: async (factory) => {
+      const keys = q.custom.shift();
+      if (keys === undefined) return undefined;
+      let result; let finished = false;
+      const kb = { matches: (d, id) => (id === "tui.select.confirm" && d === "\r") || (id === "tui.select.cancel" && d === "\x1b") };
+      const comp = factory({}, { fg: (_c, s) => s, bold: (s) => s }, kb, (v) => { result = v; finished = true; });
+      const frames = [];
+      for (const k of keys) { comp.handleInput(k); frames.push(comp.render(80).join("\n")); if (finished) break; }
+      shown.push({ custom: frames });
+      return result;
+    },
+  };
+  return { cmd: commands["engram-route"], notes, shown, ctx: { cwd, hasUI, mode, ui } };
+}
+
+const typed = (s) => [...s];
+
+test("tui is a completion; existing subcommands still complete", async () => {
+  const { cmd } = harness({});
+  assert.deepEqual((await cmd.getArgumentCompletions("")).map((i) => i.value), ["add", "remove", "sync", "tui"]);
+  assert.deepEqual((await cmd.getArgumentCompletions("t")).map((i) => i.value), ["tui"]);
+});
+
+test("tui without interactive UI: one short notice, engine never called", async () => {
+  const e = env();
+  try {
+    for (const opts of [{ hasUI: false }, { mode: "rpc" }]) {
+      const h = harness({}, opts);
+      await h.cmd.handler("tui", h.ctx);
+      assert.equal(h.notes.length, 1);
+      assert.match(h.notes[0].m, /interactive/i);
+      assert.equal(h.shown.length, 0);
+    }
+    assert.deepEqual(e.allCalls(), []);
+  } finally { e.done(); }
+});
+
+test("tui rejects extra arguments and flags with the usage notice", async () => {
+  const e = env();
+  try {
+    for (const a of ["tui extra", "tui --all", "tui --project alpha"]) {
+      const h = harness({});
+      await h.cmd.handler(a, h.ctx);
+      assert.equal(h.notes[0].l, "error");
+      assert.match(h.notes[0].m, /Usage/);
+      assert.equal(h.shown.length, 0);
+    }
+    assert.deepEqual(e.allCalls(), []);
+  } finally { e.done(); }
+});
+
+test("tui status: routed table plus doctor checks", async () => {
+  const e = env();
+  try {
+    const h = harness({ select: ["Status"] });
+    await h.cmd.handler("tui", h.ctx);
+    const text = h.notes.map((n) => n.m).join("\n");
+    assert.match(text, /alpha/);
+    assert.match(text, /2026-12-02T10:29/);
+    assert.match(text, /fail.*target\.token.*personal.*token rejected by server/);
+    assert.match(text, /ok.*engram\.version/);
+    assert.deepEqual(e.calls(), []);
+  } finally { e.done(); }
+});
+
+test("tui sync all and sync one routed project use the existing engine argv", async () => {
+  const e = env();
+  try {
+    const h = harness({ select: ["Sync all", "Sync a project", "alpha"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.calls(), [["run", "--json"], ["run", "--project", "alpha", "--json"]]);
+    assert.ok(h.notes.some((n) => /Sync ok/.test(n.m)));
+  } finally { e.done(); }
+});
+
+test("tui add: current directory's project, and a typed name; typed names are validated", async () => {
+  const e = env();
+  try {
+    const h = harness({
+      select: ["Add a project", "Current directory", "client-b", "Add a project", "Type a name", "client-b"],
+      input: ["new-proj"],
+    });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.calls(), [["add", "gamma", "--target", "client-b", "--json"], ["add", "new-proj", "--target", "client-b", "--json"]]);
+
+    const bad = harness({ select: ["Add a project", "Type a name"], input: ["bad name;rm"] });
+    const before = e.calls().length;
+    await bad.cmd.handler("tui", bad.ctx);
+    assert.equal(e.calls().length, before);
+    assert.ok(bad.notes.some((n) => n.l === "error" && /name/i.test(n.m)));
+  } finally { e.done(); }
+});
+
+test("tui remove uses the existing remove argv", async () => {
+  const e = env();
+  try {
+    const h = harness({ select: ["Remove a project", "beta"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.calls(), [["remove", "beta", "--json"]]);
+    assert.ok(h.notes.some((n) => /beta.*removed/.test(n.m)));
+  } finally { e.done(); }
+});
+
+test("tui move: remove then add; a failed remove never adds", async () => {
+  const e = env();
+  try {
+    const h = harness({ select: ["Move a project", "alpha", "client-b"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.calls(), [["remove", "alpha", "--json"], ["add", "alpha", "--target", "client-b", "--json"]]);
+  } finally { e.done(); }
+  const f = env({ remove: { code: 1, stdout: { contract: 1, ok: false, error: "nope" } } });
+  try {
+    const h = harness({ select: ["Move a project", "alpha", "client-b"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(f.calls(), [["remove", "alpha", "--json"]]);
+    assert.ok(h.notes.some((n) => n.l === "error"));
+  } finally { f.done(); }
+});
+
+test("tui actions with an engine reply that is not ok:true never report success", async () => {
+  const e = env({ remove: { stdout: { contract: 1 } } });
+  try {
+    const h = harness({ select: ["Remove a project", "beta"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.ok(h.notes.length > 0 && h.notes.every((n) => n.l === "error"));
+  } finally { e.done(); }
+});
+
+test("masked token component: stars only, paste, backspace; declined confirm leaves the engine untouched", async () => {
+  const e = env();
+  try {
+    const h = harness({
+      select: ["Add a target", "macOS Keychain"],
+      input: ["lab", "/tmp/store-lab", "https://lab.example.com", "engram-bridge/lab", ""],
+      custom: [[...typed("tok-"), "\x1b[200~SECRET-9f8e7d\x1b[201~", "x", "\x7f", "\r"]],
+      confirm: [false],
+    });
+    await h.cmd.handler("tui", h.ctx);
+    const frames = h.shown.find((s) => s.custom).custom;
+    for (const f of frames) assert.ok(!f.includes("SECRET") && !f.includes("tok-"), f);
+    assert.match(frames[frames.length - 2], /\*{17}/); // "tok-" + 13 pasted chars, "x" removed by backspace
+    assert.deepEqual(e.calls(), []);
+    assert.deepEqual(e.stdins(), []);
+  } finally { e.done(); }
+});
+
+test("add target (keychain): token only on stdin, argv/notices/logs token-free, v1 ok reply confirms", async () => {
+  const e = env();
+  try {
+    const h = harness({
+      select: ["Add a target", "macOS Keychain"],
+      input: ["lab", "/tmp/store-lab", "https://lab.example.com", "engram-bridge/lab", "me"],
+      custom: [[...typed(TOKEN), "\r"]],
+      confirm: [true],
+    });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.calls(), [["target", "add", "lab", "--store", "/tmp/store-lab", "--server", "https://lab.example.com",
+      "--token-keychain", "engram-bridge/lab", "--token-keychain-account", "me", "--token-stdin", "--json"]]);
+    assert.deepEqual(e.stdins(), [`${TOKEN}\n`]);
+    const everything = JSON.stringify([e.allCalls(), h.notes, h.shown.filter((s) => !s.custom)]);
+    assert.ok(!everything.includes(TOKEN));
+    assert.ok(!everything.includes("SECRET"));
+    assert.ok(h.notes.some((n) => n.l === "info" && /lab/.test(n.m)));
+  } finally { e.done(); }
+});
+
+test("add target (secret-tool): attributes in argv, token on stdin, no account flag", async () => {
+  const e = env();
+  try {
+    const h = harness({
+      select: ["Add a target", "Secret Service"],
+      input: ["lab", "/tmp/store-lab", "https://lab.example.com", "service=engram-bridge target=lab"],
+      custom: [[...typed(TOKEN), "\r"]],
+      confirm: [true],
+    });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.calls(), [["target", "add", "lab", "--store", "/tmp/store-lab", "--server", "https://lab.example.com",
+      "--token-secret-tool", "service=engram-bridge", "target=lab", "--token-stdin", "--json"]]);
+    assert.deepEqual(e.stdins(), [`${TOKEN}\n`]);
+  } finally { e.done(); }
+});
+
+test("add target: engine failure shows the exit meaning, never the token", async () => {
+  const e = env({ "target add": { code: 3, stdout: { contract: 1, ok: false, error: `token store failed for ${TOKEN}` } } });
+  try {
+    const h = harness({
+      select: ["Add a target", "macOS Keychain"],
+      input: ["lab", "/tmp/store-lab", "https://lab.example.com", "engram-bridge/lab", ""],
+      custom: [[...typed(TOKEN), "\r"]],
+      confirm: [true],
+    });
+    await h.cmd.handler("tui", h.ctx);
+    const errs = h.notes.filter((n) => n.l === "error");
+    assert.equal(errs.length, 1);
+    assert.match(errs[0].m, /refused/);
+    assert.ok(!JSON.stringify(h.notes).includes(TOKEN));
+    assert.ok(!h.notes.some((n) => n.l === "info"));
+  } finally { e.done(); }
+});
+
+test("add target: success exit without ok:true is not confirmed; stderr never shown", async () => {
+  const e = env({ "target add": { stdout: { contract: 1 } } });
+  try {
+    const h = harness({
+      select: ["Add a target", "macOS Keychain"],
+      input: ["lab", "/tmp/store-lab", "https://lab.example.com", "engram-bridge/lab", ""],
+      custom: [[...typed(TOKEN), "\r"]],
+      confirm: [true],
+    });
+    await h.cmd.handler("tui", h.ctx);
+    assert.ok(h.notes.length > 0 && h.notes.every((n) => n.l === "error"));
+    assert.ok(!JSON.stringify(h.notes).includes("STDERR-LEAK"));
+  } finally { e.done(); }
+});
+
+test("add target: invalid inputs and cancelled/empty token never reach the engine", async () => {
+  const e = env();
+  try {
+    const cases = [
+      { input: ["Bad Name"] },
+      { input: ["lab", "-rf", "https://lab.example.com"] },
+      { input: ["lab", "/tmp/s", "ftp://nope"] },
+      { input: ["lab", "/tmp/s", "https://lab.example.com", "-bad-service", ""] },
+      { input: ["lab", "/tmp/s", "https://lab.example.com", "engram-bridge/lab", ""], custom: [["\x1b"]], confirm: [true] },
+      { input: ["lab", "/tmp/s", "https://lab.example.com", "engram-bridge/lab", ""], custom: [["\r"]], confirm: [true] },
+    ];
+    for (const c of cases) {
+      const reachesBackend = c.input.length >= 4;
+      const h = harness({ ...c, select: reachesBackend ? ["Add a target", "macOS Keychain"] : ["Add a target"] });
+      await h.cmd.handler("tui", h.ctx);
+    }
+    assert.deepEqual(e.allCalls().filter((c) => c[0] === "target"), []);
+    assert.deepEqual(e.stdins(), []);
+  } finally { e.done(); }
+});
+
+test("tui engine missing: notice, no throw", async () => {
+  const e = env();
+  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
+  try {
+    const h = harness({ select: ["Remove a project"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.ok(h.notes.some((n) => n.l === "error" && /not installed/.test(n.m)));
+  } finally { e.done(); }
+});

@@ -14,10 +14,11 @@ export function engineBin() {
  * Run the engine. Never rejects.
  * @returns {Promise<{missing:boolean, timedOut:boolean, code:number|null, json:any, unsupportedContract:boolean}>}
  * `json` is the parsed contract v1 document or null. stderr is deliberately dropped.
+ * `input`, when given, is written to the engine's stdin (never argv) and stdin is closed.
  */
-export function runEngine(args, timeoutMs) {
+export function runEngine(args, timeoutMs, input) {
   return new Promise((resolve) => {
-    execFile(engineBin(), args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+    const child = execFile(engineBin(), args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       let json = null;
       let unsupportedContract = false;
       try {
@@ -30,5 +31,9 @@ export function runEngine(args, timeoutMs) {
       const code = !err ? 0 : typeof err.code === "number" ? err.code : null;
       resolve({ missing, timedOut, code, json, unsupportedContract });
     });
+    if (input !== undefined) {
+      child.stdin.on("error", () => {}); // engine exited before reading (e.g. missing binary)
+      child.stdin.end(input);
+    }
   });
 }

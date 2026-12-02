@@ -34,6 +34,7 @@ is not verifiable before the repository is public.
 | `/engram-route add <target>` | `engram-bridge add <project> --target <target>`. Tab completes target names from `engram-bridge list --json`. |
 | `/engram-route remove` | `engram-bridge remove <project>` (data is never deleted). |
 | `/engram-route sync` | `engram-bridge run --project <project>`; `sync --all` runs every routed project. |
+| `/engram-route tui` | Interactive panel (see below). Takes no other arguments. |
 
 `--project NAME` overrides the current project for status, add, remove, or sync. `--all` is only valid with `sync`, is mutually exclusive with `--project`, and neither flag may be repeated.
 
@@ -47,6 +48,19 @@ The package only consumes JSON with `contract: 1`. An unsupported project respon
 An operation already sent is confirmed only by a `contract: 1` reply: an empty, malformed or other-version reply is
 reported as not verified, never as success. Error messages keep the meaning of the exit code and never show text from an
 unverified reply.
+
+### Interactive panel: `/engram-route tui`
+
+A menu loop built on Pi's `select`/`input`/`confirm`/`custom` dialogs. Every action runs the same engine commands, with the same
+v1 validation (contract 1, `ok === true`), as the subcommands above; Esc leaves a dialog, and `Quit` (or Esc on the menu) closes the panel.
+
+- **Status**: the routed table (targets → projects → last run) and the `doctor` checks.
+- **Sync a project** / **Sync all**.
+- **Add a project to a target**: pick a routed project, the current directory's project (`engram-bridge project`) or type a name (validated like the CLI), then a target.
+- **Remove a project**, **Move a project** (remove, then add; a failed remove never adds).
+- **Add a target**: name, store directory, server URL, then Keychain (macOS: service and optional account) or `secret-tool` attributes (Linux: `KEY=VALUE …`), and the token in a masked input (only `*` is rendered; paste works; Esc cancels). Runs `engram-bridge target add NAME --store DIR --server URL (--token-keychain … | --token-secret-tool …) --token-stdin --json` with the token written to the engine's **stdin only**: it never appears in argv, notices, errors or logs. Nothing is sent until you confirm.
+
+Without an interactive UI (print/JSON mode; RPC has no masked input) it answers with one short notice and calls nothing. Not in the panel: the scheduled-run log tail (the engine has no JSON command for it; use `engram-bridge tui` in a terminal).
 
 ### Failure notice at session start
 

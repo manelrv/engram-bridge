@@ -1,11 +1,12 @@
 // /engram-route: manage engram-bridge routing from Gentle Shell (Pi). No model calls, no tokens.
 import { runEngine, PROJECT_RE, TARGET_RE, SUPPORTED_CONTRACT } from "./engine.js";
+import { runTui } from "./tui.js";
 
 const QUERY_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 15 * 60_000;
 const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all]";
 const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install engram-bridge";
-const SUBCOMMANDS = ["add", "remove", "sync"];
+const SUBCOMMANDS = ["add", "remove", "sync", "tui"];
 
 let pending = Promise.resolve();
 /** Resolves when the in-flight session_start check is done (tests; Pi never awaits it). */
@@ -127,8 +128,10 @@ async function showStatus(parsed, ctx) {
 
 async function mutate(verb, argv, okMessage, ctx) {
   const r = await runEngine(argv, QUERY_TIMEOUT_MS);
-  if (r.code === 0 && r.json?.ok === true) ctx.ui.notify(okMessage, "info");
+  const ok = r.code === 0 && r.json?.ok === true;
+  if (ok) ctx.ui.notify(okMessage, "info");
   else ctx.ui.notify(engineError(r, verb), "error");
+  return ok;
 }
 
 async function sync(parsed, ctx) {
@@ -160,6 +163,10 @@ async function handler(args, ctx) {
   if (sub !== undefined && !SUBCOMMANDS.includes(sub)) return ctx.ui.notify(`Unknown subcommand '${clean(sub, 40)}'. ${USAGE}`, "error");
 
   if (parsed.all && sub !== "sync") return ctx.ui.notify(USAGE, "error");
+  if (sub === "tui") {
+    if (rest.length || parsed.project) return ctx.ui.notify(USAGE, "error");
+    return runTui(ctx, { handler, mutate, resolveProject, validTargets, engineError, doctorLines, clean, QUERY_TIMEOUT_MS });
+  }
   if (sub === "sync") {
     if (rest.length || (parsed.all && parsed.project)) return ctx.ui.notify(USAGE, "error");
     return sync(parsed, ctx);
@@ -194,6 +201,12 @@ async function getArgumentCompletions(prefix) {
   } catch { return null; }
 }
 
+// Doctor checks as one line each; malformed entries are skipped.
+function doctorLines(json) {
+  return objects(json?.checks).filter((c) => typeof c.id === "string" && typeof c.status === "string")
+    .map((c) => `${clean(c.status, 8)} ${clean(c.id, 40)}${typeof c.target === "string" ? ` [${clean(c.target, 40)}]` : ""}: ${clean(c.message, 120)}`);
+}
+
 async function startupCheck(ctx) {
   const t = startupTimeout();
   const [status, doctor] = await Promise.all([runEngine(["status", "--json"], t), runEngine(["doctor", "--json"], t)]);
@@ -214,7 +227,7 @@ async function startupCheck(ctx) {
 
 export default function (pi) {
   pi.registerCommand("engram-route", {
-    description: "Show/manage engram-bridge routing: add <target> | remove | sync [--all]",
+    description: "Show/manage engram-bridge routing: add <target> | remove | sync [--all] | tui",
     getArgumentCompletions,
     handler,
   });
