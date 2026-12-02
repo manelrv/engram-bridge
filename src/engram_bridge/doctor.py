@@ -74,8 +74,8 @@ def run(cfg_path):
                 if server == t.server:  # compare raw values; redact only the message
                     add("target.server", t.name, "ok", eg.redact(server, [token]))
                 else:
-                    add("target.server", t.name, "fail", eg.redact("store reports server %r, expected %r"
-                                                                    % (server, t.server), [token]))
+                    shown = [eg.redact(v, [token]) for v in (server, t.server)]
+                    add("target.server", t.name, "fail", "store reports server %r, expected %r" % tuple(shown))
             except BridgeError as ex:
                 add("target.server", t.name, "fail", str(ex))
         add("target.server_health", t.name, *_status(*cloud.health(t.server)))

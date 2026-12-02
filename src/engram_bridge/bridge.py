@@ -68,9 +68,9 @@ def check_server(eng, target, token=None):
         server = eg.parse_server(eng.run(target.store, ["cloud", "status"], hide=[token]))
     except BridgeError as ex:
         raise SafetyError("cannot verify the server of target %s: %s" % (target.name, ex))
-    if server != target.server:  # compare raw values; redact only the message
-        raise SafetyError(eg.redact("target %s store reports server %r, expected %r; refusing"
-                                    % (target.name, server, target.server), [token]))
+    if server != target.server:  # compare raw values; redact each value before quoting it in the message
+        shown = [eg.redact(v, [token]) for v in (server, target.server)]
+        raise SafetyError("target %s store reports server %r, expected %r; refusing" % (target.name, *shown))
 
 
 def source_enrolled(eng, cfg, project):

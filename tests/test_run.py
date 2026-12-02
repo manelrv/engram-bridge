@@ -350,6 +350,17 @@ class Run(Base):
                     writes = [r for r in self.log()[before:] if r["kind"] == "tA" and r["argv"][:2] != ["cloud", "status"]]
                     self.assertEqual(bool(writes), expected == 0)
 
+    def test_mismatch_message_redacts_before_quoting(self):
+        token = "tok\\back-123"  # a backslash is doubled by %r and by JSON
+        os.environ["ENGRAM_BRIDGE_TOKEN_A"] = token
+        self.set("tA cloud status", status_out("https://a.example/" + token, True))
+        rc, out, err = self.cli("run", "--target", "alpha")
+        jrc, jout, _ = self.cli("run", "--target", "alpha", "--json")
+        self.assertEqual((rc, jrc), (3, 3))
+        for text in (out + err, jout):
+            self.assertNotIn("back-123", text)
+        self.assertIn("[REDACTED]", err)
+
     def test_add_checks_the_server_immediately_before_enrolling(self):
         rc, _, _ = self.cli_json("add", "c", "--target", "alpha")
         self.assertEqual(rc, 0)
