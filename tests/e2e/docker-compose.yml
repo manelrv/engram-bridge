@@ -1,0 +1,109 @@
+# Two real Engram Cloud servers (3.7.2) with their own Postgres: "company" and "personal".
+# Engram refuses to send a bearer token over plain http, so each server sits behind a TLS (nginx) front with a
+# throwaway self-signed certificate. Published ports are bound to 127.0.0.1 only. Throwaway values come from the environment (run.sh generates them).
+name: ${E2E_PROJECT_NAME:-engram-bridge-e2e}
+
+x-engram: &engram
+  image: ghcr.io/gentleman-programming/engram:3.7.2
+  command: ["cloud", "serve"]
+
+services:
+  pg-company:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: engram
+      POSTGRES_PASSWORD: ${E2E_PG_COMPANY_PASSWORD:?set by run.sh}
+      POSTGRES_DB: engram
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U engram -d engram"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  pg-personal:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: engram
+      POSTGRES_PASSWORD: ${E2E_PG_PERSONAL_PASSWORD:?set by run.sh}
+      POSTGRES_DB: engram
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U engram -d engram"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  company:
+    <<: *engram
+    depends_on:
+      pg-company: {condition: service_healthy}
+    environment:
+      ENGRAM_DATABASE_URL: postgres://engram:${E2E_PG_COMPANY_PASSWORD:?}@pg-company:5432/engram?sslmode=disable
+      ENGRAM_CLOUD_TOKEN: ${E2E_COMPANY_TOKEN:?set by run.sh}
+      ENGRAM_CLOUD_ADMIN: ${E2E_COMPANY_ADMIN:?set by run.sh}
+      ENGRAM_JWT_SECRET: ${E2E_COMPANY_JWT:?set by run.sh}
+      ENGRAM_CLOUD_ALLOWED_PROJECTS: "*"
+      ENGRAM_CLOUD_HOST: 0.0.0.0
+      ENGRAM_PORT: "18080"
+
+  personal:
+    <<: *engram
+    depends_on:
+      pg-personal: {condition: service_healthy}
+    environment:
+      ENGRAM_DATABASE_URL: postgres://engram:${E2E_PG_PERSONAL_PASSWORD:?}@pg-personal:5432/engram?sslmode=disable
+      ENGRAM_CLOUD_TOKEN: ${E2E_PERSONAL_TOKEN:?set by run.sh}
+      ENGRAM_CLOUD_ADMIN: ${E2E_PERSONAL_ADMIN:?set by run.sh}
+      ENGRAM_JWT_SECRET: ${E2E_PERSONAL_JWT:?set by run.sh}
+      ENGRAM_CLOUD_ALLOWED_PROJECTS: "*"
+      ENGRAM_CLOUD_HOST: 0.0.0.0
+      ENGRAM_PORT: "18080"
+
+  tls-company:
+    image: nginx:alpine
+    depends_on: [company]
+    environment:
+      TLS_CRT: ${E2E_TLS_CRT:?set by run.sh}
+      TLS_PRIV: ${E2E_TLS_PRIV:?set by run.sh}
+      UPSTREAM: company:18080
+    # The certificate and nginx config are written at start so nothing has to be bind-mounted.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        mkdir /t
+        printf '%s\n' "$$TLS_CRT" > /t/crt
+        printf '%s\n' "$$TLS_PRIV" > /t/priv
+        printf 'events {}\nhttp { server { listen 443 ssl; ssl_certificate /t/crt; ssl_certificate_key /t/priv; client_max_body_size 64m; location / { proxy_pass http://%s; proxy_set_header Host $$host; } } }\n' "$$UPSTREAM" > /t/nginx.conf
+        exec nginx -c /t/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-check-certificate -q -O /dev/null https://127.0.0.1/health || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1:${E2E_COMPANY_PORT:-18181}:443"
+
+  tls-personal:
+    image: nginx:alpine
+    depends_on: [personal]
+    environment:
+      TLS_CRT: ${E2E_TLS_CRT:?set by run.sh}
+      TLS_PRIV: ${E2E_TLS_PRIV:?set by run.sh}
+      UPSTREAM: personal:18080
+    # The certificate and nginx config are written at start so nothing has to be bind-mounted.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        mkdir /t
+        printf '%s\n' "$$TLS_CRT" > /t/crt
+        printf '%s\n' "$$TLS_PRIV" > /t/priv
+        printf 'events {}\nhttp { server { listen 443 ssl; ssl_certificate /t/crt; ssl_certificate_key /t/priv; client_max_body_size 64m; location / { proxy_pass http://%s; proxy_set_header Host $$host; } } }\n' "$$UPSTREAM" > /t/nginx.conf
+        exec nginx -c /t/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-check-certificate -q -O /dev/null https://127.0.0.1/health || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1:${E2E_PERSONAL_PORT:-18182}:443"
