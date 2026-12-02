@@ -29,8 +29,8 @@ class Run(Base):
                                   "remirrored", "pending_remirror", "error"})
         self.assertEqual((r["imported"], r["updated"], r["skipped"]), (3, 0, 1))
         self.assertEqual([a[0] for a in self.argvs("src")], ["cloud", "export", "cloud", "export"])
-        self.assertEqual([a[0] for a in self.argvs("tA")], ["cloud", "import", "cloud", "sync"])
-        self.assertEqual(self.calls("tA")[3]["argv"], ["sync", "--cloud", "--project", "a"])
+        self.assertEqual([a[0] for a in self.argvs("tA")], ["cloud", "cloud", "import", "cloud", "sync"])
+        self.assertEqual(self.calls("tA")[4]["argv"], ["sync", "--cloud", "--project", "a"])
         self.assertEqual(self.calls("src")[1]["argv"][2:], ["--project", "a"])
         self.assertEqual(self.calls("src")[0]["argv"], ["cloud", "status", "--project", "a"])
         self.assertNotIn(["cloud", "upgrade", "remirror"], self.argvs("tA"))
@@ -295,16 +295,36 @@ class Run(Base):
         self.set("tA import", "0 imported, 1 updated, 0 skipped\n")
         rc, doc, _ = self.cli_json("run", "--target", "alpha")
         self.assertEqual((rc, doc["results"][0]["remirrored"]), (0, True))
-        self.assertEqual(self.steps("tA"), ["status", "import", "status", "sync", "status", "upgrade"])
+        self.assertEqual(self.steps("tA"), ["status", "status", "import", "status", "sync", "status", "upgrade"])
 
     def test_store_reconfigured_mid_run_stops_before_the_next_write(self):
-        self.set_seq("tA cloud status", [status_out(self.SERVERS["tA"], True), status_out("https://other.example", True)])
+        ok = status_out(self.SERVERS["tA"], True)
+        self.set_seq("tA cloud status", [ok, ok, status_out("https://other.example", True)])
         rc, doc, _ = self.cli_json("run", "--target", "alpha")
         self.assertEqual(rc, 3)
         r = doc["results"][0]
         self.assertEqual((r["ok"], r["imported"]), (False, 3))
         self.assertIn("https://other.example", r["error"])
-        self.assertEqual(self.steps("tA"), ["status", "import", "status"])
+        self.assertEqual(self.steps("tA"), ["status", "status", "import", "status"])
+
+    def test_misconfigured_target_is_refused_before_any_source_work(self):
+        os.makedirs(self.cfgdir, exist_ok=True)
+        with open(os.path.join(self.cfgdir, "state.json"), "w") as f:
+            json.dump({"targets": {"alpha": {"a": {"pending_remirror": True}}}}, f)
+        self.set("tA cloud status", status_out("https://other.example", True))
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 3)
+        r = doc["results"][0]
+        self.assertEqual((r["ok"], r["pending_remirror"]), (False, True))
+        self.assertIn("refusing", r["error"])
+        self.assertEqual(self.steps("tA"), ["status"])
+        self.assertEqual(self.calls("src"), [])
+
+    def test_add_checks_the_server_immediately_before_enrolling(self):
+        rc, _, _ = self.cli_json("add", "c", "--target", "alpha")
+        self.assertEqual(rc, 0)
+        self.assertEqual([(r["kind"], r["argv"][1]) for r in self.log()],
+                         [("src", "status"), ("tA", "status"), ("tA", "enroll")])
 
     def test_doctor_with_invalid_config_still_hides_token_variables(self):
         self.write_config([dict(self.target("alpha", "tA", ["a"]), store=self.src),

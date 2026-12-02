@@ -195,8 +195,8 @@ def cmd_add(args, out):
         return 0
     eng = bridge.make_engram(cfg)
     token = tokens.resolve(target.token, eng.extra_strip)
-    bridge.check_server(eng, target)
     bridge.ensure_not_source_enrolled(eng, cfg, args.project)
+    bridge.check_server(eng, target)
     eng.run(target.store, ["cloud", "enroll", args.project], token)
     raw = copy.deepcopy(cfg.raw)
     next(t for t in raw["targets"] if t["name"] == target.name)["projects"].append(args.project)
