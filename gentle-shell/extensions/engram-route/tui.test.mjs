@@ -438,6 +438,21 @@ test("panel rejects malformed engine envelopes and nested data", async () => {
   }
 });
 
+test("panel Status shows the last non-empty line of a multi-line failure, not the first", async () => {
+  const status = structuredClone(STATUS);
+  Object.assign(status.targets[0].projects[0].last_run, {
+    ok: false,
+    error: 'engram sync exited 1: Exporting memories for project "x" to cloud...\nengram: cloud: fetch manifest: context deadline exceeded\n',
+  });
+  const e = env({ status: { stdout: status } });
+  try {
+    const h = harness({ select: ["Status"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.match(h.notes[0].m, /context deadline exceeded/);
+    assert.doesNotMatch(h.notes[0].m, /Exporting memories/);
+  } finally { e.done(); }
+});
+
 test("panel Status includes the recorded failure reason", async () => {
   const status = structuredClone(STATUS);
   Object.assign(status.targets[0].projects[0].last_run, { ok: false, pending_remirror: true, error: "fixture safety refusal" });

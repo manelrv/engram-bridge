@@ -30,6 +30,12 @@ def clean(text):
     return "".join("?" if unicodedata.category(c) == "Cc" else c for c in str(text))
 
 
+def last_line(text):
+    """The last non-empty line of a (possibly multi-line) error: where the cause is."""
+    lines = [l.strip() for l in str(text).splitlines() if l.strip()]
+    return lines[-1] if lines else ""
+
+
 class Model:
     def __init__(self, config=None):
         self.config = config
@@ -59,6 +65,10 @@ class Model:
         message = (doc or {}).get("error") or err.getvalue().strip() or "exit %d" % rc
         return rc, doc, clean(message)
 
+    def config_in_use(self):
+        """The config path the CLI resolves (--config > ENGRAM_BRIDGE_CONFIG > XDG default)."""
+        return clean(cfgmod.config_path(self.config))
+
     def refresh(self):
         rc, status, err = self.call("status")
         rc2, listing, err2 = self.call("list")
@@ -75,7 +85,7 @@ class Model:
         if not r:
             return "never run"
         what = "ok, %d new, %d upd, %d skip" % (r["imported"], r["updated"], r["skipped"]) if r["ok"] else \
-            "FAILED: %s" % (r["error"] or "unknown error")
+            "FAILED: %s" % (last_line(r["error"]) or "unknown error")
         return clean("%s  %s%s" % (what, r["time"], "  [remirror pending]" if r["pending_remirror"] else ""))
 
     def rows(self):
@@ -97,7 +107,7 @@ class Model:
         for r in (doc or {}).get("results", []):
             name = "%s/%s" % (r["target"], r["project"])
             lines.append("%s: %s" % (name, "ok (%d new, %d upd, %d skip)" % (r["imported"], r["updated"], r["skipped"])
-                                     if r["ok"] else "%s: %s" % ("REFUSED" if rc == 3 else "FAILED", r["error"])))
+                                     if r["ok"] else "%s: %s" % ("REFUSED" if rc == 3 else "FAILED", last_line(r["error"]))))
         text = clean("; ".join(lines)) or err
         self.refresh()
         return rc == 0, text
@@ -196,17 +206,35 @@ HELP = ("up/down move  s sync selected  S sync all  a add current dir project  A
         "m move  t add target  d doctor  l log  g refresh  q quit")
 
 
+def wrap_help(width):
+    """HELP broken into lines that fit `width` columns, never inside a key label (labels are 2-space separated)."""
+    lines, current = [], ""
+    for item in HELP.split("  "):
+        if current and len(current) + 2 + len(item) > width - 1:
+            lines.append(current)
+            current = item
+        else:
+            current = current + "  " + item if current else item
+    return lines + [current]
+
+
+def _message_row(scr):
+    h, w = scr.getmaxyx()
+    return h - 1 - len(wrap_help(w))
+
+
 def _prompt(scr, curses, label, mask=False):
     """One line of input at the bottom; Esc cancels (returns None). A masked value is never echoed."""
     h, w = scr.getmaxyx()
+    row = _message_row(scr)
     value, pending = "", b""
     curses.curs_set(1)
     try:
         while True:
             shown = "*" * len(value) if mask else value
-            scr.move(h - 2, 0)
+            scr.move(row, 0)
             scr.clrtoeol()
-            scr.addnstr(h - 2, 0, "%s: %s" % (label, shown), w - 1)
+            scr.addnstr(row, 0, "%s: %s" % (label, shown), w - 1)
             scr.refresh()
             ch = scr.getch()  # get_wch is missing on non-wide curses builds (macOS system Python)
             if ch in (10, 13, curses.KEY_ENTER):
@@ -298,15 +326,18 @@ def _loop(scr, curses, model):
         cursor = min(cursor, max(0, len(rows) - 1))
         h, w = scr.getmaxyx()
         scr.erase()
-        scr.addnstr(0, 0, "engram-bridge  config: %s" % clean(model.config or "default"), w - 1, curses.A_BOLD)
+        scr.addnstr(0, 0, "engram-bridge  config: %s" % model.config_in_use(), w - 1, curses.A_BOLD)
         if model.error:
             scr.addnstr(2, 0, "error: %s" % model.error, w - 1)
-        first = max(0, cursor - (h - 6))
-        for i, row in enumerate(rows[first:first + h - 5]):
+        footer = wrap_help(w)
+        room = max(1, h - 4 - len(footer))  # list rows: below the header, above the message and footer
+        first = max(0, cursor - (room - 1))
+        for i, row in enumerate(rows[first:first + room]):
             attr = curses.A_REVERSE if first + i == cursor else curses.A_BOLD if row.kind == "target" else 0
             scr.addnstr(i + 2, 0, row.text, w - 1, attr)
-        scr.addnstr(h - 3, 0, clean(message), w - 1)
-        scr.addnstr(h - 1, 0, HELP, w - 1, curses.A_DIM)
+        scr.addnstr(h - 1 - len(footer), 0, clean(message), w - 1)
+        for i, line in enumerate(footer):
+            scr.addnstr(h - len(footer) + i, 0, line, w - 1, curses.A_DIM)
         scr.refresh()
         key = scr.getch()
         row = rows[cursor] if rows else None
@@ -321,7 +352,7 @@ def _loop(scr, curses, model):
             message = "refreshed"
         elif key == ord("d"):
             message = "running doctor..."
-            scr.addnstr(h - 3, 0, message.ljust(w - 1), w - 1)
+            scr.addnstr(_message_row(scr), 0, message.ljust(w - 1), w - 1)
             scr.refresh()
             _show(scr, curses, "doctor", model.doctor()[1])
         elif key == ord("l"):
@@ -337,7 +368,7 @@ def _loop(scr, curses, model):
 
 
 def _row_action(scr, curses, model, key, row):
-    scr.addnstr(scr.getmaxyx()[0] - 3, 0, "working...".ljust(scr.getmaxyx()[1] - 1), scr.getmaxyx()[1] - 1)
+    scr.addnstr(_message_row(scr), 0, "working...".ljust(scr.getmaxyx()[1] - 1), scr.getmaxyx()[1] - 1)
     scr.refresh()
     if key == ord("S"):
         return model.sync()[1]

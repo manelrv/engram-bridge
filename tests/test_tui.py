@@ -56,6 +56,31 @@ class Panel(ModelBase):
         self.assertIn("FAILED", b)
         self.assertIn("boom", b)
 
+    def test_failed_row_shows_the_last_line_of_the_error(self):
+        err = ('Exporting memories for project "a" to cloud...\n'
+               'engram: cloud: fetch manifest: Get "https://x/sync/pull?project=a": context deadline exceeded\n')
+        self.set("tA import", "", rc=1, err=err)
+        self.cli("run", "--target", "alpha")
+        self.m.refresh()
+        text = self.m.rows()[1].text
+        self.assertIn("context deadline exceeded", text)
+        self.assertNotIn("Exporting memories", text)
+
+    def test_header_shows_the_config_path_in_use(self):
+        with mock.patch.dict(os.environ, {"ENGRAM_BRIDGE_CONFIG": "/env/c.json"}):
+            self.assertEqual(tui.Model().config_in_use(), "/env/c.json")
+            self.assertEqual(tui.Model("/flag/c.json").config_in_use(), "/flag/c.json")
+        env = {k: v for k, v in os.environ.items() if k != "ENGRAM_BRIDGE_CONFIG"}
+        with mock.patch.dict(os.environ, dict(env, XDG_CONFIG_HOME="/xdg"), clear=True):
+            self.assertEqual(tui.Model().config_in_use(), "/xdg/engram-bridge/config.json")
+
+    def test_key_footer_wraps_without_losing_a_key(self):
+        for width in (60, 30, 100):
+            lines = tui.wrap_help(width)
+            self.assertTrue(all(len(l) <= width - 1 for l in lines), (width, lines))
+            self.assertEqual("  ".join(lines), tui.HELP)
+        self.assertGreater(len(tui.wrap_help(60)), 1)
+
     def test_pending_remirror_is_shown(self):
         self.set("tA import", "0 imported, 2 updated, 0 skipped\n")
         self.set("tA cloud upgrade remirror", "", rc=1, err="nope")
@@ -329,6 +354,28 @@ class CursesSmoke(Base):
                     break
                 buf += chunk
         return buf
+
+    def test_footer_is_complete_on_a_narrow_terminal(self):
+        self.write_config([self.target("alpha", "tA", ["a"])])
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 60, 0, 0))
+        env = dict(os.environ, TERM="xterm", PYTHONPATH=os.path.join(ROOT, "src"))
+        proc = subprocess.Popen([sys.executable, "-m", "engram_bridge.cli", "tui"], stdin=slave, stdout=slave,
+                                stderr=slave, env=env, close_fds=True)
+        os.close(slave)
+        try:
+            shown = self.read_until(master, b"quit")
+            for label in (b"sync selected", b"sync all", b"add current dir project", b"add typed project", b"remove",
+                          b"move", b"add target", b"doctor", b"log", b"refresh", b"quit"):
+                self.assertIn(label, shown)
+            os.write(master, b"q")
+            self.read_until(master, b"\0", 2)
+            self.assertEqual(proc.wait(timeout=10), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
 
     def test_start_sync_and_quit(self):
         self.write_config([self.target("alpha", "tA", ["a"])])
