@@ -275,6 +275,37 @@ test("list and status replies whose targets is not an array are an error notice,
   }
 });
 
+test("nested v1 data is validated: one error notice, never a throw, never 'source only'", async () => {
+  const bad = [
+    [{ list: { stdout: { contract: 1, targets: [{ name: 23, projects: ["alpha"] }] } } }, "list"],
+    [{ list: { stdout: { contract: 1, targets: [{ name: "personal", projects: {} }] } } }, "list"],
+    [{ list: { stdout: { contract: 1, targets: [{ name: "personal", projects: ["bad name"] }] } } }, "list"],
+    [{ status: { stdout: { contract: 1, targets: [{ name: "personal", projects: [{ name: 5 }] }] } } }, "status"],
+    [{ status: { stdout: { contract: 1, targets: [null] } } }, "status"],
+  ];
+  for (const [spec, what] of bad) {
+    const e = env(spec);
+    try {
+      const { cmd, notes, ctx } = load();
+      await cmd.handler("", ctx());
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0].l, "error");
+      assert.match(notes[0].m, new RegExp(`${what} returned an unexpected result`));
+      assert.doesNotMatch(notes[0].m, /source only/);
+    } finally { e.done(); }
+  }
+  for (const results of [[null], ["x"], [{ target: 1, project: "a", ok: true }], [{ target: "personal", project: {}, ok: true }]]) {
+    const e = env({ run: { stdout: { contract: 1, ok: true, results } } });
+    try {
+      const { cmd, notes, ctx } = load();
+      await cmd.handler("sync --project alpha", ctx());
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0].l, "error");
+      assert.match(notes[0].m, /sync returned an unexpected result/);
+    } finally { e.done(); }
+  }
+});
+
 test("unverified replies keep the exit-code meaning without showing their text", async () => {
   const e = env({ add: { code: 3, stdout: { contract: 99, error: "untrusted detail" } } });
   try {

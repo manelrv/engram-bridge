@@ -77,6 +77,11 @@ function engineError(r, what) {
 // Array of objects only: anything else in a reply is skipped, never thrown on.
 const objects = (v) => (Array.isArray(v) ? v : []).filter((x) => x !== null && typeof x === "object");
 
+// Nested v1 data: valid target names, project names (strings, or objects with a `name` in status).
+const validTargets = (targets, objectsProjects) => Array.isArray(targets) && targets.every((t) =>
+  t !== null && typeof t === "object" && typeof t.name === "string" && TARGET_RE.test(t.name) && Array.isArray(t.projects)
+  && t.projects.every((p) => { const n = objectsProjects ? p?.name : p; return typeof n === "string" && PROJECT_RE.test(n); }));
+
 const lastRunText = (lr) => lr == null ? "never"
   : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}`;
 
@@ -91,7 +96,7 @@ async function showStatus(parsed, ctx) {
   const project = resolved.project;
   for (const [r, what] of [[list, "list"], [status, "status"]]) {
     if (r.code !== 0 || !r.json) return ctx.ui.notify(engineError(r, what), "error");
-    if (!Array.isArray(r.json.targets)) return ctx.ui.notify(`engram-bridge ${what} returned an unexpected result`, "error");
+    if (!validTargets(r.json.targets, what === "status")) return ctx.ui.notify(`engram-bridge ${what} returned an unexpected result`, "error");
   }
   const targetName = resolved.target !== undefined ? resolved.target
     : (objects(list.json.targets).find((t) => Array.isArray(t.projects) && t.projects.includes(project)) ?? {}).name ?? null;
@@ -129,6 +134,9 @@ async function sync(parsed, ctx) {
   const r = await runEngine(argv, RUN_TIMEOUT_MS);
   const results = r.json?.results;
   if (!Array.isArray(results)) return ctx.ui.notify(engineError(r, "sync"), "error");
+  if (!results.every((x) => x !== null && typeof x === "object" && typeof x.target === "string" && typeof x.project === "string")) {
+    return ctx.ui.notify("engram-bridge sync returned an unexpected result", "error");
+  }
   if (results.length === 0) return ctx.ui.notify("Nothing to sync (no routed projects matched).", r.code === 0 ? "info" : "error");
   const lines = results.map((x) => x.ok
     ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)`

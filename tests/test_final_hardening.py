@@ -71,6 +71,25 @@ class TargetAddTokens(Base):
         self.assertNotIn("env-token-A", out + err)
         self.assertIn("[REDACTED]", err)
 
+    def test_undecodable_helper_output_never_fails_target_add(self):
+        helper = os.path.join(self.stub, "secret-tool")
+        with open(helper, "w") as f:
+            f.write("#!/bin/sh\necho called >> '%s'\nprintf '\\377'\n" % os.path.join(self.stub, "helper.log"))
+        os.chmod(helper, 0o755)
+        with mock.patch.dict(os.environ, {"PATH": self.stub + os.pathsep + os.environ["PATH"]}):
+            for extra in ((), ("--no-configure-store",)):
+                with self.subTest(extra=extra):
+                    rc, out, err = self.cli("target", "add", "alpha" + ("n" if extra else ""), "--store",
+                                            self.stores["tA" if not extra else "tB"], "--server",
+                                            self.SERVERS["tA" if not extra else "tB"],
+                                            "--token-secret-tool", "service=x", *extra, "--json")
+                    self.assertEqual((rc, err), (0, ""))
+                    self.assertTrue(json.loads(out)["ok"])
+        with open(self.cfg) as f:
+            self.assertEqual([t["name"] for t in json.load(f)["targets"]], ["alpha", "alphan"])
+        with open(os.path.join(self.stub, "helper.log")) as f:
+            self.assertEqual(f.read().count("called"), 1)  # not looked up with --no-configure-store
+
     def test_an_unresolvable_token_does_not_fail_target_add(self):
         os.environ.pop("ENGRAM_BRIDGE_UNSET", None)
         self.assertEqual(self.add("--token-env", "ENGRAM_BRIDGE_UNSET")[0], 0)
@@ -99,12 +118,19 @@ class PrereleaseAndImport(Base):
         self.set("tA import", "3 imported, 0 updated, 1 skipped stale\n")
         rc, doc, _ = self.cli_json("run", "--target", "alpha")
         self.assertEqual((rc, doc["results"][0]["imported"], doc["results"][0]["skipped"]), (0, 3, 1))
-        self.set("tA import", "Error: expected 1 imported, 0 updated, 0 skipped\n")
-        before = len(self.calls("tA"))
+        self.set("tA import", "  Observations: 3 imported, 0 updated, 0 skipped stale\n")
         rc, doc, _ = self.cli_json("run", "--target", "alpha")
-        self.assertEqual(rc, 1)
-        self.assertFalse(doc["results"][0]["ok"])
-        self.assertNotIn(["sync", "--cloud", "--project", "a"], [c["argv"] for c in self.calls("tA")[before:]])
+        self.assertEqual((rc, doc["results"][0]["imported"]), (0, 3))
+        for bad in ("Error: expected 1 imported, 0 updated, 0 skipped\n", "3 imported, 0 updated, 1 skippedness\n",
+                    "3 imported, 0 updated, 1 skipped \u2014 operation aborted\n"):
+            with self.subTest(bad=bad):
+                self.set("tA import", bad)
+                before = len(self.calls("tA"))
+                rc, doc, _ = self.cli_json("run", "--target", "alpha")
+                self.assertEqual(rc, 1)
+                self.assertFalse(doc["results"][0]["ok"])
+                self.assertNotIn(["sync", "--cloud", "--project", "a"],
+                                 [c["argv"] for c in self.calls("tA")[before:]])
 
 
 class FullMatchAndSelectors(Base):

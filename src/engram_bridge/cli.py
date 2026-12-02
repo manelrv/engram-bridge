@@ -9,7 +9,7 @@ from . import CONTRACT, __version__, bridge, doctor, schedule
 from . import config as cfgmod
 from . import engram as eg
 from . import tokens
-from .errors import BridgeError, ConfigError, SafetyError, SecretError
+from .errors import BridgeError, ConfigError, SafetyError
 
 
 def _abs_store(value):
@@ -166,11 +166,12 @@ def cmd_target_add(args, out):
     new = new_cfg.target(args.name)
     eng = bridge.make_engram(new_cfg)
     bridge.ensure_supported(eng)  # also with --no-configure-store: the saved target will drive writes
-    try:
-        token = tokens.resolve(new.token, eng.extra_strip)  # only to redact diagnostics, never sent
-    except SecretError:
-        token = None
-    if not args.no_configure_store:
+    token = None
+    if not args.no_configure_store:  # only the Engram status calls need a value to redact; it is never sent
+        try:
+            token = tokens.resolve(new.token, eng.extra_strip)
+        except Exception:  # best effort: any failure just means nothing to redact
+            pass
         try:
             eng.run(new.store, ["cloud", "config", "--server", new.server], hide=[token])
         except BridgeError as ex:
