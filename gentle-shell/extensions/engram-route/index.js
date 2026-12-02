@@ -100,7 +100,7 @@ const validLastRun = (lr) => lr === null || lr === undefined
 // The cause of a multi-line error is on its last non-empty line.
 const lastLine = (s) => String(s).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
 const lastRunText = (lr, withError = false) => lr == null ? "never"
-  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lastLine(lr.error), 120)}` : ""}`;
+  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lastLine(lr.error), 300)}` : ""}`;
 
 function table(rows) {
   const w = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));

@@ -438,17 +438,20 @@ test("panel rejects malformed engine envelopes and nested data", async () => {
   }
 });
 
+const CAUSE = 'engram: cloud: fetch manifest: Get "https://…": context deadline exceeded (Client.Timeout exceeded while awaiting headers)';
+
 test("panel Status shows the last non-empty line of a multi-line failure, not the first", async () => {
   const status = structuredClone(STATUS);
   Object.assign(status.targets[0].projects[0].last_run, {
     ok: false,
-    error: 'engram sync exited 1: Exporting memories for project "x" to cloud...\nengram: cloud: fetch manifest: context deadline exceeded\n',
+    error: `engram sync exited 1: Exporting memories for project "x" to cloud...\n${CAUSE}\n`,
   });
   const e = env({ status: { stdout: status } });
   try {
     const h = harness({ select: ["Status"] });
     await h.cmd.handler("tui", h.ctx);
-    assert.match(h.notes[0].m, /context deadline exceeded/);
+    const row = h.notes[0].m.split("\n").find((line) => line.includes("FAILED"));
+    assert.equal(row?.split(" — ").at(-1), CAUSE);
     assert.doesNotMatch(h.notes[0].m, /Exporting memories/);
   } finally { e.done(); }
 });
