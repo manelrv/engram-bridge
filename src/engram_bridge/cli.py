@@ -89,6 +89,7 @@ def build_parser():
     c.add_argument("--dry-run", action="store_true", help="print the files and commands without applying them")
     c = cmd("project", "the Engram project for a directory, as Engram resolves it, and its target")
     c.add_argument("--cwd", metavar="DIR", help="directory (default: current directory)")
+    cmd("tui", "interactive panel: targets, projects, last runs, sync, doctor (human use; not part of the JSON contract)")
     cmd("version", "tool version and supported Engram range")
     return p
 
@@ -373,6 +374,15 @@ def cmd_project(args, out):
     return 0
 
 
+def cmd_tui(args, out):
+    if args.json:
+        raise ConfigError("tui is interactive and does not support --json")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ConfigError("tui needs an interactive terminal (stdin and stdout must be a TTY)")
+    from . import tui  # curses is only needed here
+    return tui.run(args.config)
+
+
 def cmd_version(args, out):
     out.emit({"version": __version__, "supported_engram": eg.SUPPORTED}, "engram-bridge %s (supported Engram %s)"
              % (__version__, eg.SUPPORTED))
@@ -382,7 +392,7 @@ def cmd_version(args, out):
 COMMANDS = {"init": cmd_init, "list": cmd_list, "add": cmd_add, "remove": cmd_remove, "run": cmd_run,
             "status": cmd_status, "doctor": cmd_doctor, "version": cmd_version,
             "install-schedule": cmd_install_schedule, "uninstall-schedule": cmd_uninstall_schedule,
-            "project": cmd_project}
+            "project": cmd_project, "tui": cmd_tui}
 
 
 def main(argv=None):

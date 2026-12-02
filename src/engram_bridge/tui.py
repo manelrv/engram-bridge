@@ -1,0 +1,313 @@
+"""`engram-bridge tui`: an interactive panel (stdlib curses). Human-only: not part of the JSON contract.
+
+`Model` holds the state and runs every action through `cli.main(... --json ...)`, so each action goes through the
+same code paths and guards as the command line (no second copy of any validation). `run` is only a thin curses
+view over it."""
+import io
+import json
+import sys
+import unicodedata
+from contextlib import redirect_stderr, redirect_stdout
+from typing import NamedTuple
+
+from . import cli, schedule
+from . import engram as eg
+from .errors import BridgeError
+
+LOG_LINES = 200
+
+
+class Row(NamedTuple):
+    kind: str  # "target" | "project"
+    target: str
+    project: str | None
+    text: str
+
+
+def clean(text):
+    """Printable text only: nothing from a log or an error can drive the terminal."""
+    return "".join("?" if unicodedata.category(c) == "Cc" else c for c in str(text))
+
+
+class Model:
+    def __init__(self, config=None):
+        self.config = config
+        self.targets = []
+        self.error = None
+
+    def call(self, *argv, stdin=None):
+        """Run one CLI command. Returns (rc, json document or None, error text). `stdin` is the text the command
+        reads from stdin (used for the token only)."""
+        args = ["--json"] + (["--config", self.config] if self.config else []) + list(argv)
+        out, err, old = io.StringIO(), io.StringIO(), sys.stdin
+        if stdin is not None:
+            sys.stdin = io.StringIO(stdin)
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                try:
+                    rc = cli.main(args)
+                except SystemExit as ex:
+                    rc = ex.code if isinstance(ex.code, int) else 1
+        finally:
+            sys.stdin = old
+        try:
+            doc = json.loads(out.getvalue())
+        except ValueError:
+            doc = None
+        doc = doc if isinstance(doc, dict) else None
+        message = (doc or {}).get("error") or err.getvalue().strip() or "exit %d" % rc
+        return rc, doc, clean(message)
+
+    def refresh(self):
+        rc, status, err = self.call("status")
+        rc2, listing, err2 = self.call("list")
+        if rc or rc2 or not status or not listing:
+            self.targets, self.error = [], err if rc else err2
+            return
+        servers = {t["name"]: t["server"] for t in listing["targets"]}
+        self.targets = [{"name": t["name"], "server": servers.get(t["name"], ""), "projects": t["projects"]}
+                        for t in status["targets"]]
+        self.error = None
+
+    @staticmethod
+    def describe_run(r):
+        if not r:
+            return "never run"
+        what = "ok, %d new, %d upd, %d skip" % (r["imported"], r["updated"], r["skipped"]) if r["ok"] else \
+            "FAILED: %s" % (r["error"] or "unknown error")
+        return clean("%s  %s%s" % (what, r["time"], "  [remirror pending]" if r["pending_remirror"] else ""))
+
+    def rows(self):
+        rows = []
+        for t in self.targets:
+            rows.append(Row("target", t["name"], None, clean("%s  %s" % (t["name"], t["server"]))))
+            for p in t["projects"]:
+                rows.append(Row("project", t["name"], p["name"], clean("  %s  %s" % (p["name"], self.describe_run(p["last_run"])))))
+        return rows
+
+    def _result(self, rc, doc, err, done):
+        self.refresh()
+        return rc == 0, done if rc == 0 else err
+
+    def sync(self, target=None, project=None):
+        argv = ["run"] + (["--target", target] if target else []) + (["--project", project] if project else [])
+        rc, doc, err = self.call(*argv)
+        lines = []
+        for r in (doc or {}).get("results", []):
+            name = "%s/%s" % (r["target"], r["project"])
+            lines.append("%s: %s" % (name, "ok (%d new, %d upd, %d skip)" % (r["imported"], r["updated"], r["skipped"])
+                                     if r["ok"] else "%s: %s" % ("REFUSED" if rc == 3 else "FAILED", r["error"])))
+        text = clean("; ".join(lines)) or err
+        self.refresh()
+        return rc == 0, text
+
+    def current_project(self):
+        """(project, target it routes to) for the current directory, as Engram resolves it; None if it cannot."""
+        rc, doc, _ = self.call("project")
+        return (doc["project"], doc["target"]) if rc == 0 and doc else None
+
+    def add_current(self, target):
+        found = self.current_project()
+        if not found:
+            return False, self.call("project")[2]
+        return self.add_project(target, found[0])
+
+    def add_project(self, target, project):
+        rc, doc, err = self.call("add", "--target", target, "--", project)
+        return self._result(rc, doc, err, "added %s to %s" % (project, target))
+
+    def remove(self, project):
+        rc, doc, err = self.call("remove", "--", project)
+        return self._result(rc, doc, err, "removed %s" % project)
+
+    def move(self, project, to):
+        """remove + add; if the add is refused the project goes back where it was."""
+        self.refresh()
+        owner = next((t["name"] for t in self.targets for p in t["projects"] if p["name"] == project), None)
+        if owner is None or owner == to:
+            return False, "%s is not in another target" % project
+        if not any(t["name"] == to for t in self.targets):
+            return False, "unknown target %s" % to
+        rc, _, err = self.call("remove", "--", project)
+        if rc:
+            return False, err
+        rc, _, err = self.call("add", "--target", to, "--", project)
+        if rc:
+            back = self.call("add", "--target", owner, "--", project)[0] == 0
+            self.refresh()
+            return False, "%s%s" % (err, "; %s stays in %s" % (project, owner) if back else
+                                    "; could not put %s back in %s" % (project, owner))
+        self.refresh()
+        return True, "moved %s from %s to %s" % (project, owner, to)
+
+    def add_target(self, name, store, server, source, token):
+        """`source` is ("keychain", SERVICE, ACCOUNT or None) or ("secret_tool", ["K=V", ...]). The token goes to
+        `target add --token-stdin` on stdin."""
+        argv = ["target", "add", name, "--store", store, "--server", server]
+        if source[0] == "keychain":
+            argv += ["--token-keychain", source[1]] + (["--token-keychain-account", source[2]] if source[2] else [])
+        else:
+            argv += ["--token-secret-tool", *source[1]]
+        argv.append("--token-stdin")
+        rc, doc, err = self.call(*argv, stdin=token + "\n")
+        return self._result(rc, doc, err, "added target %s" % name)
+
+    def log_tail(self):
+        try:
+            text = schedule.log_tail(LOG_LINES)
+        except BridgeError as ex:
+            return False, [clean(ex)]
+        return True, [clean(eg.redact(l)) for l in text.splitlines()[-LOG_LINES:]]
+
+    def doctor(self):
+        rc, doc, err = self.call("doctor")
+        if not doc or "checks" not in doc:
+            return False, [err]
+        return doc["ok"], [clean("[%s] %s%s: %s" % (c["status"], c["id"], " (%s)" % c["target"] if c["target"] else "",
+                                                    c["message"])) for c in doc["checks"]]
+
+
+HELP = ("up/down move  s sync selected  S sync all  a add current dir project  A add typed project  r remove  "
+        "m move  t add target  d doctor  l log  g refresh  q quit")
+
+
+def _prompt(scr, curses, label, mask=False):
+    """One line of input at the bottom; Esc cancels (returns None). A masked value is never echoed."""
+    h, w = scr.getmaxyx()
+    value = ""
+    curses.curs_set(1)
+    try:
+        while True:
+            shown = "*" * len(value) if mask else value
+            scr.move(h - 2, 0)
+            scr.clrtoeol()
+            scr.addnstr(h - 2, 0, "%s: %s" % (label, shown), w - 1)
+            scr.refresh()
+            ch = scr.get_wch()
+            if ch in ("\n", "\r") or ch == curses.KEY_ENTER:
+                return value
+            if ch == "\x1b":
+                return None
+            if ch in ("\x7f", "\b") or ch == curses.KEY_BACKSPACE:
+                value = value[:-1]
+            elif isinstance(ch, str) and ch.isprintable():
+                value += ch
+    finally:
+        curses.curs_set(0)
+
+
+def _show(scr, curses, title, lines):
+    top = max(0, len(lines) - (scr.getmaxyx()[0] - 3))
+    while True:
+        h, w = scr.getmaxyx()
+        scr.erase()
+        scr.addnstr(0, 0, title + "  (up/down scroll, q back)", w - 1, curses.A_BOLD)
+        for i, line in enumerate(lines[top:top + h - 2]):
+            scr.addnstr(i + 1, 0, line, w - 1)
+        scr.refresh()
+        key = scr.getch()
+        if key in (ord("q"), 27):
+            return
+        if key in (curses.KEY_UP, ord("k")):
+            top = max(0, top - 1)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            top = min(max(0, len(lines) - 1), top + 1)
+
+
+def _add_target(scr, curses, model):
+    mac = schedule.platform() == "darwin"
+    fields = [_prompt(scr, curses, l) for l in ("Target name", "Store directory", "Server URL (https://...)")]
+    if None in fields:
+        return False, "cancelled"
+    if mac:
+        service = _prompt(scr, curses, "Keychain service")
+        if service is None:
+            return False, "cancelled"
+        account = _prompt(scr, curses, "Keychain account (empty = $USER)")
+        if account is None:
+            return False, "cancelled"
+        source = ("keychain", service, account or None)
+    else:
+        attrs = _prompt(scr, curses, "secret-tool attributes (K=V K=V ...)")
+        if attrs is None:
+            return False, "cancelled"
+        source = ("secret_tool", attrs.split())
+    token = _prompt(scr, curses, "Token (hidden)", mask=True)
+    if token is None:
+        return False, "cancelled"
+    return model.add_target(*fields, source, token)
+
+
+def _loop(scr, curses, model):
+    curses.curs_set(0)
+    model.refresh()
+    cursor, message = 0, "ready"
+    while True:
+        rows = model.rows()
+        cursor = min(cursor, max(0, len(rows) - 1))
+        h, w = scr.getmaxyx()
+        scr.erase()
+        scr.addnstr(0, 0, "engram-bridge  config: %s" % clean(model.config or "default"), w - 1, curses.A_BOLD)
+        if model.error:
+            scr.addnstr(2, 0, "error: %s" % model.error, w - 1)
+        first = max(0, cursor - (h - 6))
+        for i, row in enumerate(rows[first:first + h - 5]):
+            attr = curses.A_REVERSE if first + i == cursor else curses.A_BOLD if row.kind == "target" else 0
+            scr.addnstr(i + 2, 0, row.text, w - 1, attr)
+        scr.addnstr(h - 3, 0, clean(message), w - 1)
+        scr.addnstr(h - 1, 0, HELP, w - 1, curses.A_DIM)
+        scr.refresh()
+        key = scr.getch()
+        row = rows[cursor] if rows else None
+        if key in (ord("q"), 27):
+            return
+        elif key in (curses.KEY_UP, ord("k")):
+            cursor = max(0, cursor - 1)
+        elif key in (curses.KEY_DOWN, ord("j")):
+            cursor = min(len(rows) - 1, cursor + 1)
+        elif key == ord("g"):
+            model.refresh()
+            message = "refreshed"
+        elif key == ord("d"):
+            message = "running doctor..."
+            scr.addnstr(h - 3, 0, message.ljust(w - 1), w - 1)
+            scr.refresh()
+            _show(scr, curses, "doctor", model.doctor()[1])
+        elif key == ord("l"):
+            _show(scr, curses, "scheduled run log", model.log_tail()[1])
+        elif key == ord("t"):
+            message = _add_target(scr, curses, model)[1]
+        elif key in (ord("s"), ord("S"), ord("a"), ord("A"), ord("r"), ord("m")) and (row or key == ord("S")):
+            message = _row_action(scr, curses, model, key, row)
+        else:
+            continue
+        if message is None:
+            message = "cancelled"
+
+
+def _row_action(scr, curses, model, key, row):
+    scr.addnstr(scr.getmaxyx()[0] - 3, 0, "working...".ljust(scr.getmaxyx()[1] - 1), scr.getmaxyx()[1] - 1)
+    scr.refresh()
+    if key == ord("S"):
+        return model.sync()[1]
+    if key == ord("s"):
+        return model.sync(row.target, row.project)[1]
+    if key in (ord("a"), ord("A")):
+        if key == ord("a"):
+            return model.add_current(row.target)[1]
+        name = _prompt(scr, curses, "Project name for %s" % row.target)
+        return None if name is None else model.add_project(row.target, name)[1]
+    if row.project is None:
+        return "select a project first"
+    if key == ord("r"):
+        return model.remove(row.project)[1] if _prompt(scr, curses, "Remove %s from %s? (y/N)" % (row.project, row.target)) in ("y", "Y") else "cancelled"
+    names = [t["name"] for t in model.targets if t["name"] != row.target]
+    to = _prompt(scr, curses, "Move %s to (%s)" % (row.project, ", ".join(names)))
+    return None if to is None else model.move(row.project, to)[1]
+
+
+def run(config=None):
+    import curses
+    model = Model(config)
+    curses.wrapper(lambda scr: _loop(scr, curses, model))
+    return 0

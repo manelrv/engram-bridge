@@ -78,7 +78,27 @@ engram-bridge doctor                                   # check engram, servers, 
 engram-bridge install-schedule                         # launchd (macOS) / systemd user timer (Linux), every 30 min
 ```
 
-Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `target remove NAME`, `uninstall-schedule`, `version`. Every command accepts `--json` and `--config PATH`. Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--json` and `--config PATH`. Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+
+## Terminal panel
+
+`engram-bridge tui` opens an interactive panel (Python's standard `curses`; macOS and Linux, no extra dependency). It needs a real terminal: without a TTY, or with `--json`, it is a usage error (exit `2`). It lists targets, their projects and each project's last run (ok / FAILED, time, new/updated/skipped, pending remirror, error), and every action goes through the same commands and guards as the command line:
+
+| Key | Action |
+|---|---|
+| `up` / `down` (`k` / `j`) | move the cursor |
+| `s` / `S` | sync the selected project (or target) / sync everything |
+| `a` | add the current directory's project (as `project` resolves it) to the selected target |
+| `A` | add a typed project name to the selected target (validated like `add`) |
+| `r` | remove the selected project from its target (asks to confirm; no data is deleted) |
+| `m` | move the selected project to another target (remove + add; restored if the add is refused) |
+| `t` | add a target: name, store, server, Keychain service (macOS) or `secret-tool` attributes (Linux) and a masked token, stored with `--token-stdin` |
+| `d` | doctor checks |
+| `l` | tail of the scheduled-run log (launchd log file on macOS, user journal on Linux) |
+| `g` | refresh |
+| `q` / `Esc` | quit (or go back / cancel a prompt) |
+
+Projects are never listed from Engram itself: you add the current directory's project or type a name.
 
 ## Gentle Shell
 

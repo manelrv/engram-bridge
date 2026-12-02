@@ -64,6 +64,7 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 | `engram-bridge doctor` | Environment checks (engram binary/version, stores, servers, tokens, schedule). |
 | `engram-bridge install-schedule [--interval MINUTES]` / `uninstall-schedule` | launchd agent (macOS) or systemd user timer (Linux). |
 | `engram-bridge project [--cwd DIR]` | The Engram project name for DIR (default: current directory), as Engram itself resolves it, plus the target it routes to. |
+| `engram-bridge tui` | Interactive terminal panel for humans (stdlib `curses`). Not part of the JSON contract: it prints nothing machine-readable and consumers must not call it. Without a TTY on stdin and stdout, or with `--json`, it is a usage error (exit `2`; with `--json` the usual error envelope). Its actions run the commands above (`run`, `add`, `remove`, `project`, `doctor`, `target add --token-stdin`), so the same guards and exit codes apply. |
 | `engram-bridge version` | Tool version and supported Engram range. |
 
 ### Exit codes

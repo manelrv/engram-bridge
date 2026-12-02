@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - `target add` runs `engram cloud config --server URL` against the target store and requires the exact `Server:` line (`--no-configure-store` skips it); `--token-keychain-account ACCOUNT`.
 - Configuration rejects an `http://` server for a target with a token (Engram refuses bearer tokens over plain http); `http://localhost` stays allowed for token-less labs.
 - `target add --token-stdin`: reads the token from stdin and stores it in the Keychain (`security -i`, `add-generic-password -U`) or `secret-tool`, verifies it by reading it back, never exposes it in argv, output, config or state; refuses tokens that `security -i` cannot take unquoted.
+- `engram-bridge tui`: interactive curses panel (stdlib only) with targets, projects, last runs, doctor and the scheduled-run log; sync one/all, add the current or a typed project, remove, move, add a target (masked token via `--token-stdin`). Human-only: a usage error without a TTY or with `--json`.
 - Scheduled runs: launchd agent (macOS) and systemd user timer (Linux).
 - Gentle Shell (Pi) package `/engram-route`: list, add, remove, sync, session-start failure notice.
 - Documentation: README, guide, SECURITY, CONTRIBUTING, example configs, draft upstream comment.

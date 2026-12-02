@@ -76,6 +76,11 @@ def _home():
     return os.path.expanduser("~")
 
 
+def log_path():
+    """The launchd run log (macOS)."""
+    return os.path.join(_home(), "Library", "Logs", "engram-bridge.log")
+
+
 def paths(plat=None):
     plat = plat or _supported()
     if plat == "darwin":
@@ -95,7 +100,7 @@ def render(plat, exe, interval, env):
     files = paths(plat)
     _refuse_control_characters([exe, _home(), *files, *env.keys(), *env.values()])
     if plat == "darwin":
-        log = os.path.join(_home(), "Library", "Logs", "engram-bridge.log")
+        log = log_path()
         doc = {"Label": LABEL, "ProgramArguments": [exe, "run"], "StartInterval": interval * 60,
                "RunAtLoad": True, "StandardOutPath": log, "StandardErrorPath": log,
                "EnvironmentVariables": env}
@@ -193,3 +198,19 @@ def check(hide=()):
     if rc != 0:
         return "warn", "installed at %s but not loaded/enabled" % files[0]
     return "ok", "%s loaded (%s)" % ("launchd agent" if plat == "darwin" else "systemd timer", files[-1])
+
+
+def log_tail(lines=200):
+    """Last lines of the scheduled-run log: the launchd log file (macOS) or the user journal of the service
+    (Linux). Raises BridgeError when there is none."""
+    plat = _supported()
+    if plat == "darwin":
+        try:
+            with open(log_path(), encoding="utf-8", errors="replace") as f:
+                return "".join(f.readlines()[-lines:])
+        except OSError as ex:
+            raise BridgeError("cannot read %s: %s" % (log_path(), ex.strerror or type(ex).__name__))
+    rc, output = run_tool(["journalctl", "--user", "-u", SERVICE, "-n", str(lines), "--no-pager"])
+    if rc != 0:
+        raise BridgeError("journalctl exited %d: %s" % (rc, output[-300:]))
+    return output
