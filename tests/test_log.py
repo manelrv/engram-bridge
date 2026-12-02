@@ -41,6 +41,22 @@ class Log(Base):
         self.assertEqual((rc, err), (1, ""))
         self.assertEqual(doc["error"], "journalctl exited 7: retry [REDACTED]")
 
+    def test_linux_journal_error_is_redacted_before_truncation(self):
+        # The token straddles the start of the kept tail: truncating first would leak its end.
+        self.write_config([self.target("alpha", "tA", ["a"], token={"env": "PLAIN_CRED"})])
+        jc = os.path.join(self.stub, "journalctl")
+        with open(jc, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport sys\n"
+                    "print('synthetic-log-secret' + 'y' * 290, file=sys.stderr)\nsys.exit(7)\n")
+        os.chmod(jc, 0o755)
+        with mock.patch.object(schedule, "platform", return_value="linux"), \
+                mock.patch.dict(os.environ, {"PATH": self.stub + os.pathsep + os.environ["PATH"],
+                                             "PLAIN_CRED": "synthetic-log-secret"}):
+            rc, doc, err = self.cli_json("log")
+        self.assertEqual((rc, err), (1, ""))
+        self.assertNotIn("secret", doc["error"])
+        self.assertTrue(doc["error"].startswith("journalctl exited 7: "))
+
     def test_lines_option_and_text_mode(self):
         self.write_log("a\nb\nc\n")
         rc, doc, _ = self.cli_json("log", "--lines", "2")

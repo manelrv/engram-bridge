@@ -224,5 +224,5 @@ def log_tail(lines=200, hide=(), known=()):
             raise BridgeError("cannot read %s: %s" % (log_path(), ex.strerror or type(ex).__name__))
     rc, output = run_tool(["journalctl", "--user", "-u", SERVICE, "-n", str(lines), "--no-pager"], hide)
     if rc != 0:
-        raise BridgeError("journalctl exited %d: %s" % (rc, redact(output[-300:], known)))
+        raise BridgeError("journalctl exited %d: %s" % (rc, redact(output, known)[-300:]))
     return output
