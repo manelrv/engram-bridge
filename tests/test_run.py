@@ -334,6 +334,22 @@ class Run(Base):
             with open(os.path.join(self.cfgdir, "state.json")) as f:
                 self.assertNotIn(TOKEN, f.read())
 
+    def test_server_check_compares_raw_values_and_redacts_only_messages(self):
+        token = "tok-staging-123"
+        os.environ["ENGRAM_BRIDGE_TOKEN_A"] = token
+        for configured, reported, expected in (("https://a.example/" + token, "https://a.example/" + token, 0),
+                                               ("https://a.example/[REDACTED]", "https://a.example/" + token, 3)):
+            self.write_config([self.target("alpha", "tA", ["a"], server=configured)])
+            self.set("tA cloud status", status_out(reported, True))
+            for args in (("run", "--target", "alpha"), ("add", "c", "--target", "alpha")):
+                with self.subTest(configured=configured, args=args):
+                    before = len(self.log())
+                    rc, out, err = self.cli(*args, "--json")
+                    self.assertEqual(rc, expected)
+                    self.assertNotIn(token, out + err)
+                    writes = [r for r in self.log()[before:] if r["kind"] == "tA" and r["argv"][:2] != ["cloud", "status"]]
+                    self.assertEqual(bool(writes), expected == 0)
+
     def test_add_checks_the_server_immediately_before_enrolling(self):
         rc, _, _ = self.cli_json("add", "c", "--target", "alpha")
         self.assertEqual(rc, 0)

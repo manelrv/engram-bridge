@@ -65,12 +65,12 @@ def check_server(eng, target, token=None):
     server. Runs without the token, so nothing is sent before the destination is known; the token is only used to
     redact diagnostics."""
     try:
-        server = eg.redact(eg.parse_server(eng.run(target.store, ["cloud", "status"], hide=[token])), [token])
+        server = eg.parse_server(eng.run(target.store, ["cloud", "status"], hide=[token]))
     except BridgeError as ex:
         raise SafetyError("cannot verify the server of target %s: %s" % (target.name, ex))
-    if server != target.server:
-        raise SafetyError("target %s store reports server %r, expected %r; refusing"
-                          % (target.name, server, target.server))
+    if server != target.server:  # compare raw values; redact only the message
+        raise SafetyError(eg.redact("target %s store reports server %r, expected %r; refusing"
+                                    % (target.name, server, target.server), [token]))
 
 
 def source_enrolled(eng, cfg, project):

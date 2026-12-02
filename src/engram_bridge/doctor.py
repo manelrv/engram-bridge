@@ -70,11 +70,12 @@ def run(cfg_path):
         engram_ok = have_bin and store_ok
         if engram_ok:
             try:
-                server = eg.redact(eg.parse_server(eng.run(t.store, ["cloud", "status"], hide=[token])), [token])
-                if server == t.server:
-                    add("target.server", t.name, "ok", server)
+                server = eg.parse_server(eng.run(t.store, ["cloud", "status"], hide=[token]))
+                if server == t.server:  # compare raw values; redact only the message
+                    add("target.server", t.name, "ok", eg.redact(server, [token]))
                 else:
-                    add("target.server", t.name, "fail", "store reports server %r, expected %r" % (server, t.server))
+                    add("target.server", t.name, "fail", eg.redact("store reports server %r, expected %r"
+                                                                    % (server, t.server), [token]))
             except BridgeError as ex:
                 add("target.server", t.name, "fail", str(ex))
         add("target.server_health", t.name, *_status(*cloud.health(t.server)))
