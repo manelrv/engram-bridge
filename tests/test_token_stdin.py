@@ -117,6 +117,15 @@ class TokenStdin(Base):
     def store_calls(self):
         return [c for c in self.helper_calls() if c["argv"][:1] in (["-i"], ["store"])]
 
+    def test_non_utf8_store_failure_returns_redacted_envelope(self):
+        path = os.path.join(self.fake, "security")
+        with open(path, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport sys\nsys.stderr.buffer.write(sys.stdin.buffer.read() + b'\\xff')\nsys.exit(7)\n")
+        rc, out, err = self.add(TOKEN + "\n", "--token-keychain", "svc/alpha", "--token-stdin", json_out=True)
+        self.assertEqual((rc, err), (3, ""))
+        self.assertEqual(json.loads(out), {"contract": 1, "ok": False, "error": "token store keychain:svc/alpha failed (exit 7)"})
+        self.assert_nothing_saved()
+
     def assert_nothing_saved(self):
         self.assertEqual(self.load()["targets"], [])
         self.assertEqual(self.stored(), {})

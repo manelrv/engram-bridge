@@ -26,6 +26,21 @@ class Log(Base):
         self.assertEqual(doc, {"contract": 1, "ok": True, "source": self.path,
                                "lines": ["line %d" % i for i in range(70, 120)]})
 
+    def test_linux_journal_failure_scrubs_env_and_redacts_error(self):
+        self.write_config([self.target("alpha", "tA", ["a"], token={"env": "PLAIN_CRED"})])
+        stub = self.stub
+        jc = os.path.join(stub, "journalctl")
+        with open(jc, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport os, sys\nassert 'PLAIN_CRED' not in os.environ\n"
+                    "print('retry synthetic-log-secret', file=sys.stderr)\nsys.exit(7)\n")
+        os.chmod(jc, 0o755)
+        with mock.patch.object(schedule, "platform", return_value="linux"), \
+                mock.patch.dict(os.environ, {"PATH": stub + os.pathsep + os.environ["PATH"],
+                                             "PLAIN_CRED": "synthetic-log-secret"}):
+            rc, doc, err = self.cli_json("log")
+        self.assertEqual((rc, err), (1, ""))
+        self.assertEqual(doc["error"], "journalctl exited 7: retry [REDACTED]")
+
     def test_lines_option_and_text_mode(self):
         self.write_log("a\nb\nc\n")
         rc, doc, _ = self.cli_json("log", "--lines", "2")

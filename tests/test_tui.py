@@ -140,6 +140,16 @@ class Projects(ModelBase):
         self.assertIn("refus", msg)
         self.assertEqual(self.cfg_targets()["alpha"], ["a"])
 
+    def test_move_refused_by_source_keeps_original_route(self):
+        with open(self.cfg, "rb") as f:
+            before = f.read()
+        self.set("src cloud status --project", "Project enrollment: enrolled ({project})\n")
+        ok, msg = self.m.move("a", "beta")
+        self.assertFalse(ok)
+        self.assertIn("is enrolled in the source store's cloud; refusing", msg)
+        with open(self.cfg, "rb") as f:
+            self.assertEqual(f.read(), before)
+
     def test_remove(self):
         ok, msg = self.m.remove("a")
         self.assertTrue(ok, msg)
@@ -227,12 +237,20 @@ class Logs(ModelBase):
         self.assertNotIn("abcdef", lines[-1])
         self.assertNotIn("\x1b", "".join(lines))
 
+    def test_log_view_redacts_configured_token(self):
+        path = os.path.join(self.tmp, "run.log")
+        with open(path, "w") as f:
+            f.write("push %s done\n" % os.environ["ENGRAM_BRIDGE_TOKEN_A"])
+        with mock.patch.object(schedule, "platform", return_value="darwin"), \
+                mock.patch.object(schedule, "log_path", return_value=path):
+            self.assertEqual(self.m.log_tail(), (True, ["push [REDACTED] done"]))
+
     def test_log_tail_missing_file(self):
         with mock.patch.object(schedule, "platform", return_value="darwin"), \
                 mock.patch.object(schedule, "log_path", return_value=os.path.join(self.tmp, "none.log")):
             ok, lines = self.m.log_tail()
-        self.assertFalse(ok)
-        self.assertIn("cannot read", lines[0])
+        self.assertTrue(ok)
+        self.assertEqual(lines, ["no log yet (%s)" % os.path.join(self.tmp, "none.log")])
 
     def test_log_tail_linux_reads_the_user_journal(self):
         path = os.path.join(self.tmp, "journalctl")
@@ -309,6 +327,10 @@ class CursesSmoke(Base):
             while not os.path.exists(state) and time.time() < deadline:
                 self.read_until(master, b"\0", 0.3)
             self.assertTrue(os.path.exists(state))
+            os.write(master, b"A")
+            self.assertIn(b"Project name for alpha", self.read_until(master, b"Project name for alpha"))
+            os.write(master, b"typed.project\n")
+            self.assertIn(b"added typed.project to alpha", self.read_until(master, b"added typed.project to alpha"))
             os.write(master, b"q")
             self.read_until(master, b"\0", 2)
             self.assertEqual(proc.wait(timeout=10), 0)

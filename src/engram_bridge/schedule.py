@@ -7,7 +7,7 @@ import sys
 import unicodedata
 
 from . import config as cfgmod
-from .engram import scrubbed_env
+from .engram import redact, scrubbed_env
 from .errors import BridgeError, ConfigError
 
 LABEL = "io.github.manelrv.engram-bridge"
@@ -212,7 +212,7 @@ def log_missing():
     return _supported() == "darwin" and not os.path.lexists(log_path())
 
 
-def log_tail(lines=200):
+def log_tail(lines=200, hide=(), known=()):
     """Last lines of the scheduled-run log: the launchd log file (macOS) or the user journal of the service
     (Linux). Raises BridgeError when there is none."""
     plat = _supported()
@@ -222,7 +222,7 @@ def log_tail(lines=200):
                 return "".join(f.readlines()[-lines:])
         except OSError as ex:
             raise BridgeError("cannot read %s: %s" % (log_path(), ex.strerror or type(ex).__name__))
-    rc, output = run_tool(["journalctl", "--user", "-u", SERVICE, "-n", str(lines), "--no-pager"])
+    rc, output = run_tool(["journalctl", "--user", "-u", SERVICE, "-n", str(lines), "--no-pager"], hide)
     if rc != 0:
-        raise BridgeError("journalctl exited %d: %s" % (rc, output[-300:]))
+        raise BridgeError("journalctl exited %d: %s" % (rc, redact(output[-300:], known)))
     return output

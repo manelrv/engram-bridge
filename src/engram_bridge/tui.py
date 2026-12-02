@@ -5,14 +5,15 @@ same code paths and guards as the command line (no second copy of any validation
 view over it."""
 import io
 import json
+import os
 import sys
+import tempfile
 import unicodedata
 from contextlib import redirect_stderr, redirect_stdout
 from typing import NamedTuple
 
 from . import cli, schedule
-from . import engram as eg
-from .errors import BridgeError
+from . import config as cfgmod
 
 LOG_LINES = 200
 
@@ -121,24 +122,48 @@ class Model:
         return self._result(rc, doc, err, "removed %s" % project)
 
     def move(self, project, to):
-        """remove + add; if the add is refused the project goes back where it was."""
+        """remove + add; if the add is refused the config file is put back exactly as it was."""
         self.refresh()
         owner = next((t["name"] for t in self.targets for p in t["projects"] if p["name"] == project), None)
         if owner is None or owner == to:
             return False, "%s is not in another target" % project
         if not any(t["name"] == to for t in self.targets):
             return False, "unknown target %s" % to
+        path = cfgmod.config_path(self.config)
+        with open(path, "rb") as f:
+            before = f.read()
         rc, _, err = self.call("remove", "--", project)
         if rc:
             return False, err
         rc, _, err = self.call("add", "--target", to, "--", project)
         if rc:
-            back = self.call("add", "--target", owner, "--", project)[0] == 0
+            try:
+                self._restore(path, before)
+                note = "; %s stays in %s" % (project, owner)
+            except OSError:
+                note = "; could not put %s back in %s" % (project, owner)
             self.refresh()
-            return False, "%s%s" % (err, "; %s stays in %s" % (project, owner) if back else
-                                    "; could not put %s back in %s" % (project, owner))
+            return False, err + note
         self.refresh()
         return True, "moved %s from %s to %s" % (project, owner, to)
+
+    @staticmethod
+    def _restore(path, data):
+        """Put the config bytes back atomically (0600)."""
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".tmp-", suffix=".json")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def add_target(self, name, store, server, source, token):
         """`source` is ("keychain", SERVICE, ACCOUNT or None) or ("secret_tool", ["K=V", ...]). The token goes to
@@ -153,11 +178,11 @@ class Model:
         return self._result(rc, doc, err, "added target %s" % name)
 
     def log_tail(self):
-        try:
-            text = schedule.log_tail(LOG_LINES)
-        except BridgeError as ex:
-            return False, [clean(ex)]
-        return True, [clean(eg.redact(l)) for l in text.splitlines()[-LOG_LINES:]]
+        """The `log` command's lines (configured tokens are redacted there)."""
+        rc, doc, err = self.call("log", "--lines", str(LOG_LINES))
+        if rc or not doc:
+            return False, [err]
+        return True, [clean(l) for l in doc["lines"]] or [clean("no log yet (%s)" % doc["source"])]
 
     def doctor(self):
         rc, doc, err = self.call("doctor")
@@ -174,7 +199,7 @@ HELP = ("up/down move  s sync selected  S sync all  a add current dir project  A
 def _prompt(scr, curses, label, mask=False):
     """One line of input at the bottom; Esc cancels (returns None). A masked value is never echoed."""
     h, w = scr.getmaxyx()
-    value = ""
+    value, pending = "", b""
     curses.curs_set(1)
     try:
         while True:
@@ -183,15 +208,24 @@ def _prompt(scr, curses, label, mask=False):
             scr.clrtoeol()
             scr.addnstr(h - 2, 0, "%s: %s" % (label, shown), w - 1)
             scr.refresh()
-            ch = scr.get_wch()
-            if ch in ("\n", "\r") or ch == curses.KEY_ENTER:
+            ch = scr.getch()  # get_wch is missing on non-wide curses builds (macOS system Python)
+            if ch in (10, 13, curses.KEY_ENTER):
                 return value
-            if ch == "\x1b":
+            if ch == 27:
                 return None
-            if ch in ("\x7f", "\b") or ch == curses.KEY_BACKSPACE:
-                value = value[:-1]
-            elif isinstance(ch, str) and ch.isprintable():
-                value += ch
+            if ch in (127, 8, curses.KEY_BACKSPACE):
+                value, pending = value[:-1], b""
+            elif 0 <= ch < 256:
+                pending += bytes([ch])
+                try:
+                    text = pending.decode("utf-8")
+                except UnicodeDecodeError:
+                    if len(pending) >= 4:
+                        pending = b""
+                    continue
+                pending = b""
+                if text.isprintable():
+                    value += text
     finally:
         curses.curs_set(0)
 

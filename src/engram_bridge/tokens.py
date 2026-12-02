@@ -71,7 +71,8 @@ def _check_token(value):
 def _run_store(argv, stdin, spec, hide):
     """Run a store helper with the token on stdin only. Its output is never shown: it could echo the token."""
     try:
-        p = subprocess.run(argv, input=stdin, env=scrubbed_env(hide), capture_output=True, text=True, timeout=TIMEOUT)
+        p = subprocess.run(argv, input=stdin.encode("utf-8"), env=scrubbed_env(hide), capture_output=True,
+                           timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as ex:
         raise SecretError("token store %s failed: %s" % (describe(spec), type(ex).__name__))
     if p.returncode != 0:

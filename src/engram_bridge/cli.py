@@ -392,25 +392,25 @@ def cmd_project(args, out):
 
 
 def _log_tokens(args):
-    """Every configured target token, best effort: a missing or broken config or secret just means fewer values."""
+    """(Every configured target token, the token variable names to hide from helpers), best effort: a missing or broken config or secret just means fewer values."""
     found = []
     try:
         cfg = _load(args)
         extra = bridge.make_engram(cfg).extra_strip
     except Exception:
-        return found
+        return found, ()
     for t in cfg.targets:
         try:
             found.append(tokens.resolve(t.token, extra))
         except Exception:
             pass
-    return found
+    return found, extra
 
 
 def cmd_log(args, out):
     source = schedule.log_source()
-    text = "" if schedule.log_missing() else schedule.log_tail(args.lines)
-    known = _log_tokens(args)
+    known, hide = _log_tokens(args)
+    text = "" if schedule.log_missing() else schedule.log_tail(args.lines, hide, known)
     lines = ["".join(c for c in eg.redact(l, known) if c == "\t" or unicodedata.category(c) != "Cc")
              for l in text.splitlines()[-args.lines:]]
     out.emit({"ok": True, "lines": lines, "source": source},
