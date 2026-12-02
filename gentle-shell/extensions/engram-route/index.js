@@ -4,7 +4,7 @@ import { runTui } from "./tui.js";
 
 const QUERY_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 15 * 60_000;
-const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all]";
+const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all] | tui";
 const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install engram-bridge";
 const SUBCOMMANDS = ["add", "remove", "sync", "tui"];
 
