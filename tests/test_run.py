@@ -1,7 +1,9 @@
 import json
 import os
 import stat
+import sys
 import unittest
+from unittest import mock
 
 from tests.support import Base, status_out
 
@@ -241,6 +243,40 @@ class Run(Base):
                                        % (label, os.path.realpath(t["store"]))})
                 self.assertEqual(self.log(), [])
                 self.assertFalse(os.path.exists(os.path.join(self.cfgdir, "state.json")))
+
+    def test_inherited_engram_controls_never_reach_engram(self):
+        inherited = {"ENGRAM_CLOUD_AUTOSYNC": "1", "ENGRAM_PROJECT": "hostile",
+                     "ENGRAM_SOCKET": "/tmp/hostile.sock", "ENGRAM_BIN": "/tmp/hostile-wrapper"}
+        with mock.patch.dict(os.environ, inherited):
+            rc, _, _ = self.cli_json("run")
+        self.assertEqual(rc, 0)
+        own = {"ENGRAM_DATA_DIR", "ENGRAM_NO_UPDATE_CHECK", "ENGRAM_CLOUD_TOKEN"}
+        for r in self.log():
+            with self.subTest(argv=r["argv"], kind=r["kind"]):
+                self.assertEqual([k for k in r["env_keys"] if k.startswith("ENGRAM_") and k not in own], [])
+                self.assertEqual(r["token"] is not None, r["kind"] in ("tA", "tB"))
+
+    def test_secret_helper_gets_no_other_token_or_engram_controls(self):
+        helper = os.path.join(self.tmp, "bin")
+        os.mkdir(helper)
+        envlog = os.path.join(self.tmp, "helper-env.json")
+        script = os.path.join(helper, "security")
+        with open(script, "w") as f:
+            f.write("#!%s\nimport json, os\njson.dump(sorted(os.environ), open(%r, 'w'))\nprint('keychain-token-A')\n"
+                    % (sys.executable, envlog))
+        os.chmod(script, 0o755)
+        self.write_config([self.target("alpha", "tA", ["a"], token={"keychain": {"service": "svc"}}),
+                           self.target("beta", "tB", ["b"], token={"env": "PLAIN_TOKEN_B"})])
+        extra = {"PATH": helper + os.pathsep + os.environ["PATH"], "PLAIN_TOKEN_B": "plain-token-B",
+                 "ENGRAM_PROJECT": "hostile"}
+        with mock.patch.dict(os.environ, extra):
+            rc, _, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 0)
+        with open(envlog) as f:
+            keys = json.load(f)
+        self.assertNotIn("PLAIN_TOKEN_B", keys)
+        self.assertEqual([k for k in keys if k.startswith("ENGRAM_")], [])
+        self.assertEqual({r["token"] for r in self.calls("tA")}, {"keychain-token-A"})
 
     def test_state_file_perms_and_other_entries_preserved(self):
         self.cli("run")

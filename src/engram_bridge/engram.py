@@ -8,9 +8,7 @@ import subprocess
 
 from .errors import BridgeError, ParseError
 
-STRIP_ENV = ("ENGRAM_URL", "ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_CLOUD_SYNC",
-             "ENGRAM_PORT", "ENGRAM_DATA_DIR")
-OWN_PREFIX = "ENGRAM_BRIDGE_"
+ENV_PREFIX = "ENGRAM_"  # every inherited Engram control, and this tool's own ENGRAM_BRIDGE_* variables
 TIMEOUT = 900
 SUPPORTED = ">=3.7,<4"
 
@@ -63,6 +61,12 @@ def parse_cli_version(out):
     return m.group(1)
 
 
+def scrubbed_env(hide=()):
+    """The current environment without any ENGRAM_* variable and without the `hide` names (token variables)."""
+    hide = frozenset(hide)
+    return {k: v for k, v in os.environ.items() if not k.startswith(ENV_PREFIX) and k not in hide}
+
+
 def supported(version):
     m = re.match(r"v?(\d+)\.(\d+)", version)
     if not m:
@@ -76,8 +80,7 @@ class Engram:
         self.extra_strip = frozenset(extra_strip)
 
     def env(self, store, token=None):
-        env = {k: v for k, v in os.environ.items()
-               if k not in STRIP_ENV and k not in self.extra_strip and not k.startswith(OWN_PREFIX)}
+        env = scrubbed_env(self.extra_strip)
         if store is not None:
             env["ENGRAM_DATA_DIR"] = store
         env["ENGRAM_NO_UPDATE_CHECK"] = "1"

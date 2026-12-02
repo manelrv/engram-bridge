@@ -15,7 +15,8 @@ Trust assumptions: the local user account, the `engram` binary and the OS secret
 
 | Guarantee | Tests |
 |---|---|
-| Sanitized environment on every `engram` call (`ENGRAM_URL`, `ENGRAM_CLOUD_SERVER`, `ENGRAM_CLOUD_TOKEN`, `ENGRAM_CLOUD_SYNC`, `ENGRAM_PORT`, `ENGRAM_DATA_DIR`, `ENGRAM_BRIDGE_*` stripped; `ENGRAM_DATA_DIR` set; `ENGRAM_NO_UPDATE_CHECK=1`). | `tests/test_engram.py` (`test_sanitized_env_with_data_dir_and_no_update_check`, `test_token_injected_only_when_given`, `test_own_binary_variable_only`) |
+| Sanitized environment on every `engram` call: every inherited `ENGRAM_*` variable (including `ENGRAM_BRIDGE_*`) and every configured token variable is removed; `ENGRAM_DATA_DIR` is set, `ENGRAM_NO_UPDATE_CHECK=1`, and `ENGRAM_CLOUD_TOKEN` only on target calls. | `tests/test_engram.py` (`test_sanitized_env_with_data_dir_and_no_update_check`, `test_token_injected_only_when_given`, `test_own_binary_variable_only`), `tests/test_run.py` (`test_inherited_engram_controls_never_reach_engram`) |
+| Secret helpers (`security`, `secret-tool`) never see `ENGRAM_*` variables or another target's token variable. | `tests/test_run.py` (`test_secret_helper_gets_no_other_token_or_engram_controls`) |
 | A target's token only reaches calls on that target's store. | `tests/test_run.py` (`test_target_tokens_never_cross`, `test_hostile_inherited_token_never_reaches_tokenless_target`) |
 | Stores that share a canonical path or filesystem identity are refused before routing. | `tests/test_run.py` (`test_aliased_stores_refused_before_any_call`, `test_case_alias_stores_refused_before_invoking_engram`) |
 | An explicitly empty `run` selector is refused without calling Engram. | `tests/test_run.py` (`test_empty_selector_rejects_without_invoking_engram`) |

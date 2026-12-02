@@ -194,7 +194,7 @@ def cmd_add(args, out):
         out.emit({"ok": True}, "%s is already in target %s" % (args.project, target.name))
         return 0
     eng = bridge.make_engram(cfg)
-    token = tokens.resolve(target.token)
+    token = tokens.resolve(target.token, eng.extra_strip)
     bridge.check_server(eng, target, token)
     bridge.ensure_not_source_enrolled(eng, cfg, args.project)
     eng.run(target.store, ["cloud", "enroll", args.project], token)

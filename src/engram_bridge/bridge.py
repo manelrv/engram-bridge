@@ -124,7 +124,7 @@ def run(cfg, eng, target=None, project=None, dry_run=False):
                 continue
             owed = {p: bool(state["targets"].get(t.name, {}).get(p, {}).get("pending_remirror")) for p in projects}
             try:
-                token = tokens.resolve(t.token)
+                token = tokens.resolve(t.token, eng.extra_strip)
                 check_server(eng, t, token)
             except SafetyError as ex:
                 results += [Result(t.name, p, False, pending_remirror=owed[p], error=str(ex)[:ERROR_LIMIT],

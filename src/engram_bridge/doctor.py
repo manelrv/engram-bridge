@@ -64,7 +64,7 @@ def run(cfg_path):
             add("target.store", t.name, "fail", "target store %s is not a directory" % t.store)
         token, token_error = None, None
         try:
-            token = tokens.resolve(t.token)
+            token = tokens.resolve(t.token, eng.extra_strip)
         except SecretError as ex:
             token_error = str(ex)
         engram_ok = have_bin and store_ok
