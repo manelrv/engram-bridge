@@ -104,7 +104,20 @@ Every JSON document has `"contract": 1`.
 ```
 `project` is resolved with `engram projects alias resolve --cwd DIR` against the source store (honouring Engram's own
 aliases); `source` is Engram's candidate source (`git_root`, `unknown`, …); `target` is `null` when the project is not
-routed. When Engram cannot resolve a project (`source` = `unknown`), the command exits `2`.
+routed. When Engram cannot resolve a project (`source` = `unknown`), or `engram` fails or prints no valid JSON, the
+command exits `2`.
+
+`doctor` always ends with `schedule.installed`: `ok` when the launchd agent / systemd timer exists and is
+loaded/enabled, `warn` otherwise (including unsupported platforms).
+
+`install-schedule` / `uninstall-schedule`:
+```json
+{"contract": 1, "ok": true, "platform": "darwin", "files": ["~/Library/LaunchAgents/io.github.manelrv.engram-bridge.plist"],
+ "commands": ["launchctl bootout gui/501/io.github.manelrv.engram-bridge", "launchctl bootstrap gui/501 …"]}
+```
+`--dry-run` adds `"dry_run": true` and writes nothing. Unit files never contain tokens; they set `PATH` (engram's
+directory first) and, when set, `ENGRAM_BRIDGE_CONFIG` and `ENGRAM_BRIDGE_ENGRAM_BIN`. On Linux the units live in
+`${XDG_CONFIG_HOME:-~/.config}/systemd/user/`. Unsupported platforms exit `2`.
 
 `doctor`:
 ```json
