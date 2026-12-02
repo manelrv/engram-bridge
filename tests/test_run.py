@@ -432,6 +432,14 @@ class Run(Base):
         self.assertNotIn("sync", ops)
         self.assertFalse(self.state()["targets"]["alpha"]["a"]["ok"])
 
+    def test_real_engram_import_output_is_parsed(self):
+        # Engram 3.7.2 prints the summary on an indented 'Observations:' line (seen in the two-cloud lab).
+        self.set("tA import", "Imported from /x/a.json\n  Sessions:     1\n"
+                               "  Observations: 3 imported, 0 updated, 0 skipped stale\n  Prompts:      0\n")
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 0)
+        self.assertEqual((doc["results"][0]["imported"], doc["results"][0]["updated"]), (3, 0))
+
     def test_stderr_lines_are_not_glued_to_unterminated_stdout(self):
         out = "Cloud status: configured\nServer: %s\nServer source: cloud.json" % self.SERVERS["tA"]
         self.set("tA cloud status", out, err="Server:https://wrong.example\n")

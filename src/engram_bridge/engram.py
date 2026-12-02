@@ -15,7 +15,8 @@ SUPPORTED = ">=3.7,<4"
 _SERVER = re.compile(r"^Server:(.*)$", re.M)  # any 'Server:' line counts, even without the space
 _ENROLL = re.compile(r"^Project enrollment:(.*)$", re.M)
 _ENROLL_VALUE = re.compile(r" (enrolled|not enrolled) \((.*)\)")
-_IMPORT = re.compile(r"^(\d+) imported, (\d+) updated, (\d+) skipped", re.M)  # starts its own line
+# The summary starts its own line; Engram 3.7.2 prints it as '  Observations: N imported, M updated, K skipped stale'.
+_IMPORT = re.compile(r"^[ \t]*(?:Observations:[ \t]+)?(\d+) imported, (\d+) updated, (\d+) skipped", re.M)
 _BEARER = re.compile(r"(?i)(bearer\s+)\S+")
 
 
