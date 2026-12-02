@@ -25,6 +25,20 @@ def describe(spec):
     return "env:%s" % spec["env"]
 
 
+def keychain_account(k):
+    return k.get("account") or os.environ.get("USER") or getpass.getuser()
+
+
+def same_secret(a, b):
+    """True when two token specs name the same Keychain service+account or the same secret-tool attribute set."""
+    if "keychain" in a and "keychain" in b:
+        return (a["keychain"]["service"], keychain_account(a["keychain"])) == \
+               (b["keychain"]["service"], keychain_account(b["keychain"]))
+    if "secret_tool" in a and "secret_tool" in b:
+        return a["secret_tool"]["attributes"] == b["secret_tool"]["attributes"]
+    return False
+
+
 def _run(argv, spec, hide):
     try:
         p = subprocess.run(argv, env=scrubbed_env(hide), capture_output=True, text=True, timeout=TIMEOUT)
@@ -44,7 +58,7 @@ def resolve(spec, hide=()):
         return None
     if "keychain" in spec:
         k = spec["keychain"]
-        account = k.get("account") or os.environ.get("USER") or getpass.getuser()
+        account = keychain_account(k)
         value = _run(["security", "find-generic-password", "-s", k["service"], "-a", account, "-w"], spec, hide)
     elif "secret_tool" in spec:
         argv = ["secret-tool", "lookup"]
@@ -88,7 +102,7 @@ def store(spec, token, hide=()):
     _check_token(token)
     if "keychain" in spec:
         k = spec["keychain"]
-        account = k.get("account") or os.environ.get("USER") or getpass.getuser()
+        account = keychain_account(k)
         if not all(_SECURITY_SAFE.fullmatch(v) for v in (token, k["service"], account)):
             raise SecretError("the token, keychain service or account cannot be passed safely to `security -i` "
                               "(allowed: letters, digits and . _ ~ + / = : @ -, not starting with -); refusing. "

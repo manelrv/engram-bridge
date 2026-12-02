@@ -3,6 +3,7 @@ import io
 import json
 import os
 import shlex
+import threading
 import unittest
 from unittest import mock
 
@@ -200,7 +201,7 @@ class TokenStdin(Base):
 
     # refusals
     def test_empty_and_control_character_tokens_refused_with_nothing_saved(self):
-        for bad in ("", "\n", "ab\x01cd\n", "a\nb\n", "ab\x7fcd\n"):
+        for bad in ("", "\n", "ab\x01cd\n", "ab\x7fcd\n"):
             for src in (("--token-keychain", "svc/alpha"), ("--token-secret-tool", "k=v")):
                 rc, out, err = self.add(bad, *src, "--token-stdin")
                 self.assertEqual(rc, 3, (bad, src))
@@ -275,6 +276,66 @@ class TokenStdin(Base):
         rc, _, _ = self.add("other-token\n", "--token-keychain", "svc/alpha", "--token-stdin")  # duplicate name
         self.assertEqual(rc, 2)
         self.assertEqual(self.stored(), before)
+
+    # one line, no EOF wait
+    def test_reads_exactly_one_line_and_does_not_wait_for_eof(self):
+        r, w = os.pipe()
+        self.addCleanup(lambda: [os.close(fd) for fd in (r, w) if fd >= 0])
+        os.write(w, (TOKEN + "\nsecond-line\n").encode())  # the write end stays open: no EOF
+        result = {}
+
+        def run():
+            with mock.patch("sys.stdin", os.fdopen(os.dup(r), "r")):
+                result["r"] = self.cli("target", "add", "alpha", "--store", self.stores["tA"], "--server",
+                                       self.SERVERS["tA"], "--token-keychain", "svc/alpha", "--token-stdin")
+
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        th.join(10)
+        self.assertFalse(th.is_alive(), "target add --token-stdin waited for EOF")
+        self.assertEqual(result["r"][0], 0, result["r"])
+        self.assertEqual(self.stored(), {"svc/alpha|tester": TOKEN})
+        self.assertNotIn("second-line", json.dumps(self.helper_calls()))
+
+    # another target's secret
+    def test_refuses_a_keychain_item_another_target_uses(self):
+        self.assertEqual(self.add("tok-one\n", "--token-keychain", "svc/shared", "--token-stdin")[0], 0)
+        before_cfg, before_store, before_calls = self.load(), self.stored(), self.helper_calls()
+        for extra in (("--token-keychain", "svc/shared"),
+                      ("--token-keychain", "svc/shared", "--token-keychain-account", "tester")):
+            rc, out, err = self.add("tok-two\n", *extra, "--token-stdin", name="beta", kind="tB")
+            self.assertEqual((rc, out), (3, ""), extra)
+            self.assertIn("alpha", err)
+            self.assertNotIn("tok-", err)
+            self.assertEqual(self.load(), before_cfg)
+            self.assertEqual(self.stored(), before_store)
+            self.assertEqual(self.helper_calls(), before_calls)
+
+    def test_other_keychain_account_or_service_is_allowed(self):
+        self.assertEqual(self.add("tok-one\n", "--token-keychain", "svc/shared", "--token-stdin")[0], 0)
+        rc = self.add("tok-two\n", "--token-keychain", "svc/shared", "--token-keychain-account", "bob",
+                      "--token-stdin", name="beta", kind="tB")[0]
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.stored(), {"svc/shared|tester": "tok-one", "svc/shared|bob": "tok-two"})
+
+    def test_refuses_a_secret_tool_attribute_set_another_target_uses(self):
+        self.assertEqual(self.add("tok-one\n", "--token-secret-tool", "service=eb", "target=x", "--token-stdin")[0], 0)
+        before_cfg, before_store, before_calls = self.load(), self.stored(), self.helper_calls()
+        rc, out, err = self.add("tok-two\n", "--token-secret-tool", "target=x", "service=eb", "--token-stdin",
+                                name="beta", kind="tB")
+        self.assertEqual((rc, out), (3, ""))
+        self.assertIn("alpha", err)
+        self.assertNotIn("tok-", err)
+        self.assertEqual((self.load(), self.stored(), self.helper_calls()), (before_cfg, before_store, before_calls))
+        rc = self.add("tok-two\n", "--token-secret-tool", "service=eb", "target=y", "--token-stdin",
+                      name="beta", kind="tB")[0]
+        self.assertEqual(rc, 0)
+
+    def test_same_name_is_still_a_usage_error(self):
+        self.assertEqual(self.add("tok-one\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
+        rc, _, err = self.add("tok-two\n", "--token-keychain", "svc/alpha", "--token-stdin")
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.stored(), {"svc/alpha|tester": "tok-one"})
 
     # preserve
     def test_without_the_flag_nothing_is_stored(self):

@@ -215,6 +215,26 @@ class AddTarget(ModelBase):
         self.assertTrue(ok, msg)
         self.assertEqual(self.calls_of_fakes()[0]["argv"][:3], ["store", "--label=engram-bridge", "service"])
 
+    def test_invalid_secret_tool_attributes_never_reach_the_engine(self):
+        bad = ["-x=1", "--label=a", "k", "k=", "=v", "a=b=c", "k=v\x01", "", "   "]
+        for text in bad:
+            answers = iter(["n", "s", "https://c.example", text, "tok"])
+            with mock.patch.object(schedule, "platform", return_value="linux"), \
+                    mock.patch.object(tui, "_prompt", side_effect=lambda *a, **k: next(answers)), \
+                    mock.patch.object(self.m, "add_target") as add:
+                ok, msg = tui._add_target(None, None, self.m)
+            self.assertFalse(ok, text)
+            self.assertTrue(msg, text)
+            add.assert_not_called()
+
+    def test_valid_secret_tool_attributes_are_passed_as_items(self):
+        answers = iter(["n", "s", "https://c.example", "service=eb  target=n", "tok"])
+        with mock.patch.object(schedule, "platform", return_value="linux"), \
+                mock.patch.object(tui, "_prompt", side_effect=lambda *a, **k: next(answers)), \
+                mock.patch.object(self.m, "add_target", return_value=(True, "ok")) as add:
+            self.assertEqual(tui._add_target(None, None, self.m), (True, "ok"))
+        self.assertEqual(add.call_args[0][3], ("secret_tool", ["service=eb", "target=n"]))
+
     def test_add_target_refusal_saves_nothing_and_hides_the_token(self):
         ok, msg = self.new(("keychain", "svc/gamma", None), token="has space")
         self.assertFalse(ok)

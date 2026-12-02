@@ -161,7 +161,7 @@ def cmd_init(args, out):
 
 def _read_stdin_token():
     try:
-        data = sys.stdin.read()
+        data = sys.stdin.readline()  # one line: never wait for EOF, never use what follows
     except (OSError, UnicodeDecodeError):
         raise SecretError("cannot read the token from stdin; refusing")
     return data[:-2] if data.endswith("\r\n") else data[:-1] if data.endswith("\n") else data
@@ -201,6 +201,10 @@ def cmd_target_add(args, out):
     bridge.ensure_supported(eng)  # also with --no-configure-store: the saved target will drive writes
     token = None
     if args.token_stdin:  # everything above passed: only now touch the secret store
+        for other in new_cfg.targets:
+            if other.name != new.name and tokens.same_secret(new.token, other.token):
+                raise SafetyError("token source %s is already used by target %s; refusing to overwrite its secret"
+                                  % (tokens.describe(new.token), other.name))
         token = _read_stdin_token()
         tokens.store(new.token, token, eng.extra_strip)
     elif not args.no_configure_store:  # only the Engram status calls need a value to redact; it is never sent

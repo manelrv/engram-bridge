@@ -248,6 +248,20 @@ def _show(scr, curses, title, lines):
             top = min(max(0, len(lines) - 1), top + 1)
 
 
+def parse_attributes(text):
+    """Split the secret-tool attributes prompt into K=V items, each checked as data (never an option).
+    Returns (items, None) or (None, message)."""
+    items = text.split()
+    if not items:
+        return None, "give at least one K=V attribute"
+    for item in items:
+        key, sep, value = item.partition("=")
+        if (item.startswith("-") or not sep or not key or not value or "=" in value
+                or any(unicodedata.category(c) == "Cc" for c in item)):
+            return None, "invalid attribute %s (expected K=V: no leading -, one =, non-empty key and value)" % clean(item)
+    return items, None
+
+
 def _add_target(scr, curses, model):
     mac = schedule.platform() == "darwin"
     fields = [_prompt(scr, curses, l) for l in ("Target name", "Store directory", "Server URL (https://...)")]
@@ -265,7 +279,10 @@ def _add_target(scr, curses, model):
         attrs = _prompt(scr, curses, "secret-tool attributes (K=V K=V ...)")
         if attrs is None:
             return False, "cancelled"
-        source = ("secret_tool", attrs.split())
+        items, error = parse_attributes(attrs)
+        if error:
+            return False, error
+        source = ("secret_tool", items)
     token = _prompt(scr, curses, "Token (hidden)", mask=True)
     if token is None:
         return False, "cancelled"
