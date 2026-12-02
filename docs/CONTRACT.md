@@ -68,8 +68,11 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 
 ### Exit codes
 
-`0` success · `1` at least one project failed · `2` usage or configuration error · `3` safety refusal (nothing pushed).
+`0` success · `1` at least one project failed · `2` usage or configuration error · `3` safety refusal: a safety check stopped that project before its next write; earlier steps of the run may already have happened.
 
+- `run --target` and `run --project` may each be given once; repeating one (any values) is a usage error (exit `2`).
+- `target add --token-env=` / `--token-keychain=` with an empty value is a usage error (exit `2`, config unchanged).
+- A token value that contains a control character (line break, tab, …) is refused like a missing token.
 - `run`: if any target or project was refused for safety, the exit code is `3` even when other projects failed with `1`;
   refused items appear as failed results with their reason.
 - `remove` of a project that is not listed, `target remove` of an unknown target, and `run --project` with a project
@@ -113,7 +116,7 @@ aliases); `source` is Engram's candidate source (`git_root`, `unknown`, …); `t
 routed. When Engram cannot resolve a project (`source` = `unknown`), or `engram` fails or prints no valid JSON, the
 command exits `2`.
 
-`doctor` always ends with `schedule.installed`: `ok` when the launchd agent / systemd timer exists and is
+`doctor` ends with `schedule.installed` when the configuration is valid (with an invalid configuration it stops at `config.valid`): `ok` when the launchd agent / systemd timer exists and is
 loaded/enabled, `warn` otherwise (including unsupported platforms).
 
 `install-schedule` / `uninstall-schedule`:

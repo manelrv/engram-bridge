@@ -241,12 +241,46 @@ test("exit 0 without a verifiable reply never confirms a mutation", async () => 
   }
 });
 
+test("a mutation is confirmed only by exit 0 and ok === true", async () => {
+  for (const stdout of [{ contract: 1 }, { contract: 1, ok: false }, { contract: 1, ok: "true" }]) {
+    const e = env({ add: { stdout }, remove: { stdout } });
+    try {
+      const { cmd, notes, ctx } = load();
+      await cmd.handler("add personal --project alpha", ctx());
+      await cmd.handler("remove --project alpha", ctx());
+      assert.deepEqual(notes.map(({ l }) => l), ["error", "error"]);
+      for (const { m } of notes) assert.match(m, /no verifiable result/);
+    } finally { e.done(); }
+  }
+  const e = env({ add: { stdout: { contract: 1, ok: true } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add personal --project alpha", ctx());
+    assert.equal(notes[0].l, "info");
+  } finally { e.done(); }
+});
+
+test("list and status replies whose targets is not an array are an error notice, never a throw", async () => {
+  for (const bad of [{}, "x", null, 3]) {
+    for (const which of ["list", "status"]) {
+      const e = env({ [which]: { stdout: { contract: 1, targets: bad } } });
+      try {
+        const { cmd, notes, ctx } = load();
+        await cmd.handler("", ctx());
+        assert.equal(notes.length, 1);
+        assert.equal(notes[0].l, "error");
+        assert.match(notes[0].m, new RegExp(`${which} returned an unexpected result`));
+      } finally { e.done(); }
+    }
+  }
+});
+
 test("unverified replies keep the exit-code meaning without showing their text", async () => {
   const e = env({ add: { code: 3, stdout: { contract: 99, error: "untrusted detail" } } });
   try {
     const { cmd, notes, ctx } = load();
     await cmd.handler("add personal --project alpha", ctx());
-    assert.deepEqual(notes, [{ l: "error", m: "engram-bridge refused add (safety check, nothing pushed) (unsupported JSON contract, expected v1; result not verified)" }]);
+    assert.deepEqual(notes, [{ l: "error", m: "engram-bridge refused add (a safety check stopped it before the next write) (unsupported JSON contract, expected v1; result not verified)" }]);
   } finally { e.done(); }
 });
 

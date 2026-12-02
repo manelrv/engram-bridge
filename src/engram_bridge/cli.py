@@ -9,7 +9,7 @@ from . import CONTRACT, __version__, bridge, doctor, schedule
 from . import config as cfgmod
 from . import engram as eg
 from . import tokens
-from .errors import BridgeError, ConfigError, SafetyError
+from .errors import BridgeError, ConfigError, SafetyError, SecretError
 
 
 def _abs_store(value):
@@ -117,7 +117,7 @@ def _load(args):
 
 
 def _check_name(project):
-    if not cfgmod.PROJECT_RE.match(project):
+    if not cfgmod.PROJECT_RE.fullmatch(project):
         raise ConfigError("invalid project name %r (letters, digits, . _ -)" % project)
 
 
@@ -142,6 +142,9 @@ def cmd_target_add(args, out):
     cfg = _load(args)
     raw = copy.deepcopy(cfg.raw)
     t = {"name": args.name, "store": _abs_store(args.store), "server": args.server, "projects": []}
+    for flag, value in (("--token-keychain", args.token_keychain), ("--token-env", args.token_env)):
+        if value == "":
+            raise ConfigError("%s must not be empty" % flag)
     if args.token_keychain_account and not args.token_keychain:
         raise ConfigError("--token-keychain-account requires --token-keychain")
     if args.token_keychain:
@@ -163,12 +166,16 @@ def cmd_target_add(args, out):
     new = new_cfg.target(args.name)
     eng = bridge.make_engram(new_cfg)
     bridge.ensure_supported(eng)  # also with --no-configure-store: the saved target will drive writes
+    try:
+        token = tokens.resolve(new.token, eng.extra_strip)  # only to redact diagnostics, never sent
+    except SecretError:
+        token = None
     if not args.no_configure_store:
         try:
-            eng.run(new.store, ["cloud", "config", "--server", new.server])
+            eng.run(new.store, ["cloud", "config", "--server", new.server], hide=[token])
         except BridgeError as ex:
             raise SafetyError("cannot configure the cloud of target %s: %s" % (new.name, ex))
-        bridge.check_server(eng, new)
+        bridge.check_server(eng, new, token)
     _write(cfg.path, raw)
     out.emit({"ok": True}, "added target %s" % args.name)
     return 0
@@ -232,6 +239,8 @@ def cmd_run(args, out):
     for flag, values in (("--target", args.target), ("--project", args.project)):
         if "" in values:
             raise ConfigError("%s must not be empty" % flag)
+        if len(values) > 1:
+            raise ConfigError("%s may be given only once" % flag)
     cfg = _load(args)
     target = args.target[-1] if args.target else None
     project = args.project[-1] if args.project else None
@@ -305,7 +314,7 @@ def cmd_install_schedule(args, out):
 
 
 def cmd_uninstall_schedule(args, out):
-    plat, files, cmds = schedule.uninstall(args.dry_run)
+    plat, files, cmds = schedule.uninstall(args.dry_run, args.config)
     _schedule_out(args, out, plat, files, cmds, "removed %s" % ", ".join(files))
     return 0
 
@@ -335,7 +344,7 @@ def cmd_project(args, out):
         raise ConfigError("engram projects alias resolve: unexpected JSON shape")
     if source == "unknown":
         raise ConfigError("Engram cannot resolve a project for %s" % cwd)
-    if not cfgmod.PROJECT_RE.match(project):
+    if not cfgmod.PROJECT_RE.fullmatch(project):
         raise ConfigError("engram resolved an invalid project name %r" % project)
     owner = cfg.owner(project)
     out.emit({"project": project, "source": source, "directory": directory,

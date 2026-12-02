@@ -55,7 +55,7 @@ def run(cfg_path):
     else:
         add("source.store", None, "fail", "source store %s is not a directory" % cfg.source)
 
-    sched_status, sched_message = schedule.check()
+    sched_status, sched_message = schedule.check(eng.extra_strip)
     for t in cfg.targets:
         store_ok = os.path.isdir(t.store)
         if store_ok:

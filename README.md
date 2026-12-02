@@ -29,7 +29,7 @@ A project belongs to at most one target. Everything is driven by one JSON config
 
 ## Quick start
 
-Requirements: Python 3.11+, the `engram` CLI 3.7.x on `PATH`, a reachable Engram cloud server for each target.
+Requirements: Python 3.11+, the `engram` CLI 3.x from 3.7 (no prereleases) on `PATH`, a reachable Engram cloud server for each target.
 
 ```bash
 # 1. install
@@ -97,9 +97,10 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - The source store is used only for `export`, enrollment status and project resolution.
 - Source and target stores must be different directories. Both canonical paths and existing directory identities are checked.
 - Immediately before every write (import, sync, remirror, enroll), the target store must report **exactly one** `Server:` line equal to the configured server. This check runs without the token. A refused target stops before its next write; other targets still run.
+- Exit code `3` means a safety check stopped that project before its next write; earlier steps of the run may already have happened.
 - A project already enrolled in the source store's cloud is refused; if that cannot be determined, it is refused too (fail closed).
 - Tokens are redacted from every error, diagnostic and state entry **before** truncation.
-- Project names are validated against `^[A-Za-z0-9][A-Za-z0-9._-]*$`, including hand-edited configs.
+- Project names are validated against `[A-Za-z0-9][A-Za-z0-9._-]*` (full match), including hand-edited configs.
 - A pending remirror is retried on each run until it succeeds.
 - The config and state files are written atomically with mode 0600 (directory 0700). Scheduled unit files never contain tokens.
 
@@ -117,7 +118,7 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 |---|---|
 | OS | macOS (launchd, Keychain), Linux (systemd user timer, `secret-tool`) |
 | Python | 3.11, 3.12, 3.13 (standard library only) |
-| Engram CLI and server | 3.7.x (`>=3.7,<4`) |
+| Engram CLI and server | 3.x from 3.7 (`>=3.7,<4`), no prereleases |
 | Gentle Shell package | Node >= 22 for its tests only |
 
 ## Contributing and license

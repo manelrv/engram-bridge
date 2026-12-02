@@ -12,6 +12,7 @@ from tests.support import Base
 TOOL = r'''#!/usr/bin/env python3
 import os, sys
 open(os.path.join(os.environ["STUB_DIR"], "tools.log"), "a").write(os.path.basename(sys.argv[0]) + " " + " ".join(sys.argv[1:]) + "\n")
+open(os.path.join(os.environ["STUB_DIR"], "tools.env"), "a").write(" ".join(sorted(os.environ)) + "\n")
 rc = 0
 fail = os.environ.get("STUB_FAIL", "")
 line = " ".join(sys.argv[1:])
@@ -172,6 +173,22 @@ class Darwin(Sched):
         self.assertIn("launchctl print gui/%d/io.github.manelrv.engram-bridge" % os.getuid(), self.tools())
         os.environ["STUB_FAIL"] = "print"
         self.assertEqual(status(), "warn")
+
+    def test_tool_runner_never_sees_engram_or_token_variables(self):
+        self.write_config([self.target("alpha", "tA", ["a"], token={"env": "MY_PLAIN_TOKEN_VAR"})])
+        os.environ["MY_PLAIN_TOKEN_VAR"] = "plain-token"
+        self.addCleanup(os.environ.pop, "MY_PLAIN_TOKEN_VAR", None)
+        self.cli("install-schedule")
+        self.cli("doctor")
+        self.cli("uninstall-schedule")
+        with open(os.path.join(self.stub, "tools.env")) as f:
+            lines = f.read().splitlines()
+        self.assertGreaterEqual(len(lines), 4)
+        for line in lines:
+            names = line.split()
+            self.assertEqual([n for n in names if n.startswith("ENGRAM_")], [], line)
+            self.assertNotIn("MY_PLAIN_TOKEN_VAR", names, line)
+            self.assertIn("PATH", names)
 
     def test_control_characters_are_refused_and_nothing_is_written(self):
         self.check_control_characters_refused()

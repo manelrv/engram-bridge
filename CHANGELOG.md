@@ -21,6 +21,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- Final review: a token with a control character is refused (SecretError, never printed) and `doctor` maps a failed probe request to a failed check instead of a traceback; `launchctl`/`systemctl` run with the scrubbed environment; empty `--token-env=`/`--token-keychain=` are usage errors; `target add` redacts diagnostics with the new target's token; Engram prereleases are refused and the import summary must start its line; Pi confirms a mutation only on `ok === true` and survives malformed `targets`; exit 3 is documented as a safety stop before the next write; every name regex uses a full match; repeated `run --target`/`--project` is a usage error.
 - `run` rejects explicitly empty target and project selectors instead of treating them as omitted.
 - Store validation refuses filesystem aliases that canonical paths alone cannot detect.
 - Every inherited `ENGRAM_*` variable (not only six known ones) is removed before calling `engram`, and secret helpers no longer inherit `ENGRAM_*` variables or other targets' token variables.

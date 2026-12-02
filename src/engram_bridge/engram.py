@@ -15,7 +15,7 @@ SUPPORTED = ">=3.7,<4"
 _SERVER = re.compile(r"^Server:(.*)$", re.M)  # any 'Server:' line counts, even without the space
 _ENROLL = re.compile(r"^Project enrollment:(.*)$", re.M)
 _ENROLL_VALUE = re.compile(r" (enrolled|not enrolled) \((.*)\)")
-_IMPORT = re.compile(r"(\d+) imported, (\d+) updated, (\d+) skipped")
+_IMPORT = re.compile(r"^(\d+) imported, (\d+) updated, (\d+) skipped", re.M)  # starts its own line
 _BEARER = re.compile(r"(?i)(bearer\s+)\S+")
 
 
@@ -54,7 +54,7 @@ def parse_import(out):
 
 
 def parse_cli_version(out):
-    m = re.fullmatch(r"\s*engram v?(\d+\.\d+(?:\.\d+)?)(?:-[0-9A-Za-z.]+)?\s*", out)  # whole output, one version
+    m = re.fullmatch(r"\s*engram v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)\s*", out)  # whole output, one version
     if not m:
         raise ParseError("cannot read the engram version")
     return m.group(1)
@@ -67,7 +67,7 @@ def scrubbed_env(hide=()):
 
 
 def supported(version):
-    m = re.match(r"v?(\d+)\.(\d+)", version)
+    m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.\d+)?", version)  # a prerelease suffix never matches
     if not m:
         return False
     return int(m.group(1)) == 3 and int(m.group(2)) >= 7

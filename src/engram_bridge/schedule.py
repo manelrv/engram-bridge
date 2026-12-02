@@ -6,6 +6,8 @@ import subprocess
 import sys
 import unicodedata
 
+from . import config as cfgmod
+from .engram import scrubbed_env
 from .errors import BridgeError, ConfigError
 
 LABEL = "io.github.manelrv.engram-bridge"
@@ -26,10 +28,11 @@ def _supported():
     return p
 
 
-def run_tool(argv):
-    """Run launchctl/systemctl (found via PATH). Returns (returncode, output). Tests stub it via PATH."""
+def run_tool(argv, hide=()):
+    """Run launchctl/systemctl (found via PATH) with the scrubbed environment of secret helpers: no ENGRAM_*
+    variable and none of the `hide` token variables. Returns (returncode, output). Tests stub it via PATH."""
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(argv, env=scrubbed_env(hide), capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as ex:
         return 127, str(ex)
     return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
@@ -137,6 +140,7 @@ def _fail(argv, rc, output):
 def install(interval, config_flag, dry_run):
     """Returns (platform, files, commands, contents)."""
     plat = _supported()
+    hide = cfgmod.token_env_names(cfgmod.config_path(config_flag))
     exe = exe_path()
     contents = render(plat, exe, interval, _env_vars(config_flag))
     cmds = install_commands(plat)
@@ -145,35 +149,36 @@ def install(interval, config_flag, dry_run):
             _write(path, data)
         if plat == "darwin":
             os.makedirs(os.path.join(_home(), "Library", "Logs"), exist_ok=True)
-            run_tool(cmds[0])  # not loaded is fine
+            run_tool(cmds[0], hide)  # not loaded is fine
             todo = cmds[1:]
         else:
             todo = cmds
         for argv in todo:
-            rc, output = run_tool(argv)
+            rc, output = run_tool(argv, hide)
             if rc != 0:
                 _fail(argv, rc, output)
     return plat, list(contents), cmds, contents
 
 
-def uninstall(dry_run):
+def uninstall(dry_run, config_flag=None):
     plat = _supported()
+    hide = cfgmod.token_env_names(cfgmod.config_path(config_flag))
     files, cmds = paths(plat), uninstall_commands(plat)
     if not dry_run:
-        run_tool(cmds[0])  # bootout/disable: not loaded is fine
+        run_tool(cmds[0], hide)  # bootout/disable: not loaded is fine
         for path in files:
             try:
                 os.unlink(path)
             except FileNotFoundError:
                 pass
         for argv in cmds[1:]:
-            rc, output = run_tool(argv)
+            rc, output = run_tool(argv, hide)
             if rc != 0:
                 _fail(argv, rc, output)
     return plat, files, cmds
 
 
-def check():
+def check(hide=()):
     """(status, message) for doctor."""
     plat = platform()
     if plat not in ("darwin", "linux"):
@@ -184,7 +189,7 @@ def check():
         return "warn", "not installed (run `engram-bridge install-schedule`)"
     argv = (["launchctl", "print", "%s/%s" % (_domain(), LABEL)] if plat == "darwin"
             else ["systemctl", "--user", "is-enabled", TIMER])
-    rc, _ = run_tool(argv)
+    rc, _ = run_tool(argv, hide)
     if rc != 0:
         return "warn", "installed at %s but not loaded/enabled" % files[0]
     return "ok", "%s loaded (%s)" % ("launchd agent" if plat == "darwin" else "systemd timer", files[-1])

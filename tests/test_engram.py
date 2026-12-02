@@ -43,13 +43,13 @@ class Parsers(unittest.TestCase):
 
     def test_cli_version(self):
         self.assertEqual(eg.parse_cli_version("engram 3.7.2\n"), "3.7.2")
-        self.assertEqual(eg.parse_cli_version("engram v3.9.0-rc1"), "3.9.0")
+        self.assertEqual(eg.parse_cli_version("engram v3.9.0-rc1"), "3.9.0-rc1")
         with self.assertRaises(ParseError):
             eg.parse_cli_version("something else")
 
     def test_supported_range(self):
         for v, ok in (("3.7.0", True), ("3.7.2", True), ("3.10.1", True), ("3.6.9", False),
-                      ("4.0.0", False), ("2.9.0", False)):
+                      ("4.0.0", False), ("2.9.0", False), ("3.7.0-rc.1", False), ("3.8.0-dev", False)):
             self.assertIs(eg.supported(v), ok, v)
 
 

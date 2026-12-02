@@ -56,7 +56,7 @@ short warning (at most 5 lines). All fine, engine missing, timeout or unparseabl
 
 ### Exit codes
 
-`0` ok · `1` some project failed (per-project errors are shown) · `2` usage/config error · `3` safety refusal (nothing pushed).
+`0` ok · `1` some project failed (per-project errors are shown) · `2` usage/config error · `3` safety refusal (a safety check stopped that project before its next write; earlier steps of the run may already have happened).
 Only the engine's JSON `error` fields are shown; stderr is never printed.
 
 ## Development

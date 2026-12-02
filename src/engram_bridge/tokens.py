@@ -2,6 +2,7 @@
 import getpass
 import os
 import subprocess
+import unicodedata
 
 from .engram import scrubbed_env
 from .errors import SecretError
@@ -51,4 +52,6 @@ def resolve(spec, hide=()):
     value = value.rstrip("\r\n")
     if not value:
         raise SecretError("token source %s not found or empty" % describe(spec))
+    if any(unicodedata.category(c) == "Cc" for c in value):
+        raise SecretError("token source %s holds a value with a control character; refusing" % describe(spec))
     return value

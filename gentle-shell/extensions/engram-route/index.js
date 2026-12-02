@@ -63,7 +63,7 @@ function engineError(r, what) {
   if (r.missing) return NOT_INSTALLED;
   if (r.timedOut) return `engram-bridge ${what} timed out.`;
   const detail = clean(r.json?.error);
-  const base = r.code === 3 ? `engram-bridge refused ${what} (safety check, nothing pushed)`
+  const base = r.code === 3 ? `engram-bridge refused ${what} (a safety check stopped it before the next write)`
     : r.code === 2 ? `engram-bridge ${what}: usage or configuration error (run 'engram-bridge doctor')`
     : r.code === 1 ? `engram-bridge ${what} failed`
     : r.code === 0 ? `engram-bridge ${what} returned no verifiable result`
@@ -73,6 +73,9 @@ function engineError(r, what) {
     ? ` (unsupported JSON contract, expected v${SUPPORTED_CONTRACT}; result not verified)` : "";
   return detail ? `${base}${note}: ${detail}` : `${base}${note}`;
 }
+
+// Array of objects only: anything else in a reply is skipped, never thrown on.
+const objects = (v) => (Array.isArray(v) ? v : []).filter((x) => x !== null && typeof x === "object");
 
 const lastRunText = (lr) => lr == null ? "never"
   : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}`;
@@ -88,29 +91,30 @@ async function showStatus(parsed, ctx) {
   const project = resolved.project;
   for (const [r, what] of [[list, "list"], [status, "status"]]) {
     if (r.code !== 0 || !r.json) return ctx.ui.notify(engineError(r, what), "error");
+    if (!Array.isArray(r.json.targets)) return ctx.ui.notify(`engram-bridge ${what} returned an unexpected result`, "error");
   }
   const targetName = resolved.target !== undefined ? resolved.target
-    : ((list.json.targets ?? []).find((t) => (t.projects ?? []).includes(project)) ?? {}).name ?? null;
+    : (objects(list.json.targets).find((t) => Array.isArray(t.projects) && t.projects.includes(project)) ?? {}).name ?? null;
   const head = project === undefined
     ? `engram-route — project: unknown. ${USE_PROJECT}`
     : `engram-route — project: ${project} → ${targetName ?? "source only"}`;
   const rows = [["TARGET", "PROJECT", "LAST RUN"]];
   const seen = new Set();
-  for (const t of status.json.targets ?? []) {
-    for (const p of t.projects ?? []) {
+  for (const t of objects(status.json.targets)) {
+    for (const p of objects(t.projects)) {
       seen.add(`${t.name}/${p.name}`);
       rows.push([t.name, (p.name === project ? "* " : "") + p.name, lastRunText(p.last_run)]);
     }
   }
-  for (const t of list.json.targets ?? []) {
-    for (const p of t.projects ?? []) if (!seen.has(`${t.name}/${p}`)) rows.push([t.name, (p === project ? "* " : "") + p, "never"]);
+  for (const t of objects(list.json.targets)) {
+    for (const p of Array.isArray(t.projects) ? t.projects : []) if (!seen.has(`${t.name}/${p}`)) rows.push([t.name, (p === project ? "* " : "") + p, "never"]);
   }
   ctx.ui.notify(rows.length === 1 ? `${head}\n(no routed projects)` : `${head}\n${table(rows)}`, "info");
 }
 
 async function mutate(verb, argv, okMessage, ctx) {
   const r = await runEngine(argv, QUERY_TIMEOUT_MS);
-  if (r.code === 0 && r.json) ctx.ui.notify(okMessage, "info");
+  if (r.code === 0 && r.json?.ok === true) ctx.ui.notify(okMessage, "info");
   else ctx.ui.notify(engineError(r, verb), "error");
 }
 
@@ -178,14 +182,14 @@ async function startupCheck(ctx) {
   const t = startupTimeout();
   const [status, doctor] = await Promise.all([runEngine(["status", "--json"], t), runEngine(["doctor", "--json"], t)]);
   const problems = [];
-  for (const tg of status.json?.targets ?? []) {
-    for (const p of tg.projects ?? []) {
+  for (const tg of objects(status.json?.targets)) {
+    for (const p of objects(tg.projects)) {
       const lr = p.last_run;
       if (lr?.ok === false) problems.push(`${tg.name}/${p.name}: last sync failed${lr.error ? ` (${clean(lr.error, 120)})` : ""}`);
       else if (lr?.pending_remirror) problems.push(`${tg.name}/${p.name}: remirror pending`);
     }
   }
-  for (const c of doctor.json?.checks ?? []) {
+  for (const c of objects(doctor.json?.checks)) {
     if (c.status === "fail") problems.push(`doctor ${clean(c.id, 40)}${c.target ? ` [${clean(c.target, 40)}]` : ""}: ${clean(c.message, 120)}`);
   }
   if (problems.length === 0) return;

@@ -67,6 +67,8 @@ def probe_token(server, token, project):
         status, _ = _get(url, token)
     except OSError as ex:
         return False, eg.redact("cannot reach %s: %s" % (server, getattr(ex, "reason", ex)), [token])
+    except ValueError:
+        return False, "token probe could not be sent (invalid request)"
     if status in (401, 403):
         return False, "token rejected by server (HTTP %d)" % status
     if 200 <= status < 300 or status == 404:

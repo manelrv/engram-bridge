@@ -7,10 +7,10 @@ from dataclasses import dataclass, field
 
 from .errors import ConfigError, SafetyError
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-SERVER_RE = re.compile(r"^(https://[^\s/]+|http://(127\.0\.0\.1|localhost)(:\d+)?)(/\S*)?$")
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+ENV_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+SERVER_RE = re.compile(r"(https://[^\s/]+|http://(127\.0\.0\.1|localhost)(:\d+)?)(/\S*)?")
 
 
 @dataclass
@@ -78,7 +78,7 @@ def _token(spec, what):
         a = v.get("attributes") if isinstance(v, dict) and set(v) == {"attributes"} else None
         ok = isinstance(a, dict) and a and all(isinstance(k, str) and k and isinstance(x, str) for k, x in a.items())
     elif kind == "env":
-        ok = isinstance(v, str) and ENV_RE.match(v)
+        ok = isinstance(v, str) and ENV_RE.fullmatch(v)
     else:
         ok = False
     if not ok:
@@ -102,13 +102,13 @@ def validate(raw):
         if not isinstance(t, dict):
             raise ConfigError("config: target #%d must be an object" % i)
         name = t.get("name")
-        if not isinstance(name, str) or not NAME_RE.match(name):
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             raise ConfigError("config: invalid target name %r" % (name,))
         if any(x.name == name for x in cfg.targets):
             raise ConfigError("config: duplicate target name %r" % name)
         what = "target %s" % name
         server = t.get("server")
-        if not isinstance(server, str) or not SERVER_RE.match(server):
+        if not isinstance(server, str) or not SERVER_RE.fullmatch(server):
             raise ConfigError("%s: server must be an https:// URL (or http://localhost / 127.0.0.1)" % what)
         token = _token(t.get("token"), what)
         if token is not None and server.startswith("http://"):
@@ -118,7 +118,7 @@ def validate(raw):
         if not isinstance(projects, list):
             raise ConfigError("%s: projects must be a list" % what)
         for p in projects:
-            if not isinstance(p, str) or not PROJECT_RE.match(p):
+            if not isinstance(p, str) or not PROJECT_RE.fullmatch(p):
                 raise ConfigError("%s: invalid project name %r" % (what, p))
             if p in seen_projects:
                 raise ConfigError("project %r is listed in targets %r and %r; a project belongs to one target"
