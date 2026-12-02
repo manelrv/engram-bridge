@@ -418,7 +418,8 @@ class Run(Base):
 
     def test_output_that_is_not_utf8_fails_closed_without_a_traceback(self):
         for key, data in (("none version", b"engram 3.7.2\xff\n"),
-                          ("tA cloud status", b"Server: https://a.example\xff\n")):
+                          ("tA cloud status", b"Server: https://a.example\xff\n"),
+                          ("tA cloud status", b"Server: https://a.example\nServer source: cloud.json\xff\n")):
             with self.subTest(key=key):
                 self.set_raw(key, data)
                 rc, doc, err = self.cli_json("run", "--target", "alpha")

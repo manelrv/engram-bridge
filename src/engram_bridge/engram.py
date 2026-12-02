@@ -94,7 +94,7 @@ class Engram:
         name = " ".join(args[:2]) if args[0] == "cloud" else args[0]
         try:
             p = subprocess.run([self.bin, *args], env=self.env(store, token), capture_output=True,
-                               encoding="utf-8", errors="replace", timeout=TIMEOUT)  # bad bytes fail parsing, not Python
+                               encoding="utf-8", timeout=TIMEOUT)  # strict: any invalid byte is a refusal
         except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as ex:
             raise BridgeError(redact("engram %s failed to run: %s" % (name, ex), hidden))
         stdout, stderr = p.stdout or "", p.stderr or ""
