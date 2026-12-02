@@ -200,6 +200,18 @@ def check(hide=()):
     return "ok", "%s loaded (%s)" % ("launchd agent" if plat == "darwin" else "systemd timer", files[-1])
 
 
+def log_source():
+    """Where log_tail reads from: the launchd log path (macOS) or the journalctl command (Linux)."""
+    if _supported() == "darwin":
+        return log_path()
+    return "journalctl --user -u %s" % SERVICE
+
+
+def log_missing():
+    """True on macOS when the scheduled run has not written its log yet."""
+    return _supported() == "darwin" and not os.path.lexists(log_path())
+
+
 def log_tail(lines=200):
     """Last lines of the scheduled-run log: the launchd log file (macOS) or the user journal of the service
     (Linux). Raises BridgeError when there is none."""

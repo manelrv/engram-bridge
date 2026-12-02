@@ -58,9 +58,10 @@ v1 validation (contract 1, `ok === true`), as the subcommands above; Esc leaves 
 - **Sync a project** / **Sync all**.
 - **Add a project to a target**: pick a routed project, the current directory's project (`engram-bridge project`) or type a name (validated like the CLI), then a target.
 - **Remove a project**, **Move a project** (remove, then add; a failed remove never adds).
+- **View log**: the last 50 lines of the scheduled-run log (`engram-bridge log --json`: redacted by the engine, control characters removed; an empty log is reported as such).
 - **Add a target**: name, store directory, server URL, then Keychain (macOS: service and optional account) or `secret-tool` attributes (Linux: `KEY=VALUE …`), and the token in a masked input (only `*` is rendered; paste works; Esc cancels). Runs `engram-bridge target add NAME --store DIR --server URL (--token-keychain … | --token-secret-tool …) --token-stdin --json` with the token written to the engine's **stdin only**: it never appears in argv, notices, errors or logs. Nothing is sent until you confirm.
 
-Without an interactive UI (print/JSON mode; RPC has no masked input) it answers with one short notice and calls nothing. Not in the panel: the scheduled-run log tail (the engine has no JSON command for it; use `engram-bridge tui` in a terminal).
+Without an interactive UI (print/JSON mode; RPC has no masked input) it answers with one short notice and calls nothing.
 
 ### Failure notice at session start
 

@@ -324,3 +324,44 @@ test("tui engine missing: notice, no throw", async () => {
     assert.ok(h.notes.some((n) => n.l === "error" && /not installed/.test(n.m)));
   } finally { e.done(); }
 });
+
+const LOG = { stdout: { contract: 1, ok: true, source: "/home/u/Library/Logs/engram-bridge.log", lines: ["run ok", "a\tb", "x\u001b[2Jy"] } };
+
+test("tui view log: calls engram-bridge log --json and shows the lines (no targets lookup)", async () => {
+  const e = env({ log: LOG });
+  try {
+    const h = harness({ select: ["View log"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(e.allCalls(), [["log", "--json"]]);
+    const text = h.notes.map((n) => n.m).join("\n");
+    assert.match(text, /engram-bridge\.log/);
+    assert.match(text, /run ok/);
+    assert.match(text, /a\tb/);
+    assert.doesNotMatch(text, /\u001b/);
+    assert.ok(h.shown[0].options.includes("View log"));
+  } finally { e.done(); }
+});
+
+test("tui view log: empty log is said so; invalid replies are errors", async () => {
+  const bad = [
+    { stdout: { contract: 1, ok: true, source: "s", lines: [] } },
+    { stdout: { contract: 1, ok: false, lines: ["x"] } },
+    { stdout: { contract: 1, ok: true, lines: "nope" } },
+    { stdout: { contract: 1, ok: true, lines: ["a", 3] } },
+    { stdout: { contract: 2, ok: true, lines: ["a"] } },
+    { code: 1, stdout: { contract: 1, ok: false, error: "cannot read x" } },
+  ];
+  const levels = [];
+  for (const log of bad) {
+    const e = env({ log });
+    try {
+      const h = harness({ select: ["View log"] });
+      await h.cmd.handler("tui", h.ctx);
+      levels.push([h.notes[0].l, h.notes[0].m]);
+    } finally { e.done(); }
+  }
+  assert.equal(levels[0][0], "info");
+  assert.match(levels[0][1], /empty/);
+  for (const [l] of levels.slice(1)) assert.equal(l, "error");
+  assert.match(levels[5][1], /cannot read x/);
+});

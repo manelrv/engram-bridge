@@ -78,7 +78,7 @@ engram-bridge doctor                                   # check engram, servers, 
 engram-bridge install-schedule                         # launchd (macOS) / systemd user timer (Linux), every 30 min
 ```
 
-Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--json` and `--config PATH`. Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--json` and `--config PATH`. Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
 ## Terminal panel
 

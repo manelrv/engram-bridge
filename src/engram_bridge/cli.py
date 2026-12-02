@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import sys
+import unicodedata
 
 from . import CONTRACT, __version__, bridge, doctor, schedule
 from . import config as cfgmod
@@ -89,6 +90,9 @@ def build_parser():
     c.add_argument("--dry-run", action="store_true", help="print the files and commands without applying them")
     c = cmd("project", "the Engram project for a directory, as Engram resolves it, and its target")
     c.add_argument("--cwd", metavar="DIR", help="directory (default: current directory)")
+    c = cmd("log", "tail of the scheduled-run log (launchd log file on macOS, user journal on Linux), redacted")
+    c.add_argument("--lines", type=_log_lines, default=LOG_LINES_DEFAULT, metavar="N",
+                   help="number of lines (1-%d, default %d)" % (LOG_LINES_MAX, LOG_LINES_DEFAULT))
     cmd("tui", "interactive panel: targets, projects, last runs, sync, doctor (human use; not part of the JSON contract)")
     cmd("version", "tool version and supported Engram range")
     return p
@@ -102,6 +106,19 @@ def _interval(value):
     if not schedule.MIN_INTERVAL <= n <= schedule.MAX_INTERVAL:
         raise argparse.ArgumentTypeError("interval must be between %d and %d minutes"
                                          % (schedule.MIN_INTERVAL, schedule.MAX_INTERVAL))
+    return n
+
+
+LOG_LINES_DEFAULT, LOG_LINES_MAX = 50, 500
+
+
+def _log_lines(value):
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("invalid --lines %r" % value)
+    if not 1 <= n <= LOG_LINES_MAX:
+        raise argparse.ArgumentTypeError("--lines must be between 1 and %d" % LOG_LINES_MAX)
     return n
 
 
@@ -374,6 +391,33 @@ def cmd_project(args, out):
     return 0
 
 
+def _log_tokens(args):
+    """Every configured target token, best effort: a missing or broken config or secret just means fewer values."""
+    found = []
+    try:
+        cfg = _load(args)
+        extra = bridge.make_engram(cfg).extra_strip
+    except Exception:
+        return found
+    for t in cfg.targets:
+        try:
+            found.append(tokens.resolve(t.token, extra))
+        except Exception:
+            pass
+    return found
+
+
+def cmd_log(args, out):
+    source = schedule.log_source()
+    text = "" if schedule.log_missing() else schedule.log_tail(args.lines)
+    known = _log_tokens(args)
+    lines = ["".join(c for c in eg.redact(l, known) if c == "\t" or unicodedata.category(c) != "Cc")
+             for l in text.splitlines()[-args.lines:]]
+    out.emit({"ok": True, "lines": lines, "source": source},
+             "\n".join(lines) if lines else "no log yet (%s)" % source)
+    return 0
+
+
 def cmd_tui(args, out):
     if args.json:
         raise ConfigError("tui is interactive and does not support --json")
@@ -392,7 +436,7 @@ def cmd_version(args, out):
 COMMANDS = {"init": cmd_init, "list": cmd_list, "add": cmd_add, "remove": cmd_remove, "run": cmd_run,
             "status": cmd_status, "doctor": cmd_doctor, "version": cmd_version,
             "install-schedule": cmd_install_schedule, "uninstall-schedule": cmd_uninstall_schedule,
-            "project": cmd_project, "tui": cmd_tui}
+            "project": cmd_project, "log": cmd_log, "tui": cmd_tui}
 
 
 def main(argv=None):

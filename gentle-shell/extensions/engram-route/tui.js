@@ -138,6 +138,15 @@ async function addTarget(ctx, api) {
   ctx.ui.notify(api.engineError(r, "target add").split(token).join("[redacted]"), "error");
 }
 
+async function viewLog(ctx, api) {
+  const r = await runEngine(["log", "--json"], api.QUERY_TIMEOUT_MS);
+  if (r.code !== 0 || r.json?.ok !== true || !Array.isArray(r.json.lines) || !r.json.lines.every((l) => typeof l === "string")) {
+    return ctx.ui.notify(api.engineError(r, "log"), "error");
+  }
+  const lines = r.json.lines.map((l) => l.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, " "));
+  ctx.ui.notify(`log (${api.clean(r.json.source, 120)})\n${lines.join("\n") || "(empty: no scheduled run has written a log yet)"}`, "info");
+}
+
 const MENU = [
   ["Status", async (ctx, api) => showStatus(ctx, api)],
   ["Sync a project", async (ctx, api, ts) => { const p = await pickProject(ctx, api, ts, { routedOnly: true }); if (p) await api.handler(`sync --project ${p.project}`, ctx); }],
@@ -149,6 +158,7 @@ const MENU = [
   }],
   ["Remove a project", async (ctx, api, ts) => { const p = await pickProject(ctx, api, ts, { routedOnly: true }); if (p) await api.handler(`remove --project ${p.project}`, ctx); }],
   ["Move a project", async (ctx, api, ts) => moveProject(ctx, api, ts)],
+  ["View log", async (ctx, api) => viewLog(ctx, api)],
   ["Add a target", async (ctx, api) => addTarget(ctx, api)],
 ];
 
@@ -159,7 +169,7 @@ export async function runTui(ctx, api) {
     const entry = MENU.find(([l]) => l === choice);
     if (!entry) return;
     try {
-      const needsTargets = entry[0] !== "Status" && entry[0] !== "Sync all" && entry[0] !== "Add a target";
+      const needsTargets = entry[0] !== "Status" && entry[0] !== "Sync all" && entry[0] !== "View log" && entry[0] !== "Add a target";
       const targets = needsTargets ? await fetchTargets(ctx, api) : [];
       if (targets) await entry[1](ctx, api, targets);
     } catch (e) {
