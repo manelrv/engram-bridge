@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "engram-bridge"
+version = "0.1.0"
+description = "Route selected Engram projects to a second Engram store and cloud (unofficial companion tool)."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "manelrv" }]
+keywords = ["engram", "ai-agents", "memory", "sync"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Environment :: Console",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/manelrv/engram-bridge"
+
+[project.scripts]
+engram-bridge = "engram_bridge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
