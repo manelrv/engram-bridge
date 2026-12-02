@@ -31,6 +31,8 @@ def keychain_account(k):
 
 def same_secret(a, b):
     """True when two token specs name the same Keychain service+account or the same secret-tool attribute set."""
+    if not a or not b:  # a tokenless target shares no secret
+        return False
     if "keychain" in a and "keychain" in b:
         return (a["keychain"]["service"], keychain_account(a["keychain"])) == \
                (b["keychain"]["service"], keychain_account(b["keychain"]))

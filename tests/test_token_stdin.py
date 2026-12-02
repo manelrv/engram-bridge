@@ -298,6 +298,18 @@ class TokenStdin(Base):
         self.assertNotIn("second-line", json.dumps(self.helper_calls()))
 
     # another target's secret
+    def test_existing_tokenless_target_does_not_block_storing_a_distinct_secret(self):
+        rc, _, err = self.cli("target", "add", "tokenless", "--store", self.stores["tA"],
+                              "--server", self.SERVERS["tA"], "--no-configure-store")
+        self.assertEqual((rc, err), (0, ""))
+        for flags, key in [(("--token-keychain", "svc/distinct"), "svc/distinct|tester"),
+                           (("--token-secret-tool", "purpose=sync"), "purpose|sync")]:
+            with self.subTest(flags=flags):
+                rc, out, err = self.add(TOKEN + "\n", *flags, "--token-stdin", kind="tB", name="beta", json_out=True)
+                self.assertEqual((rc, json.loads(out), err), (0, {"contract": 1, "ok": True}, ""))
+                self.assertEqual(self.stored()[key], TOKEN)
+                self.assertEqual(self.cli("target", "remove", "beta")[0], 0)
+
     def test_refuses_a_keychain_item_another_target_uses(self):
         self.assertEqual(self.add("tok-one\n", "--token-keychain", "svc/shared", "--token-stdin")[0], 0)
         before_cfg, before_store, before_calls = self.load(), self.stored(), self.helper_calls()
