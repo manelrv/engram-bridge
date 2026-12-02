@@ -29,11 +29,11 @@ class Parser(argparse.ArgumentParser):
 
 
 def build_parser():
-    common = Parser(add_help=False)
+    common = Parser(add_help=False, allow_abbrev=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                         help="machine-readable output on stdout")
     common.add_argument("--config", metavar="PATH", default=argparse.SUPPRESS, help="config file path")
-    p = Parser(prog="engram-bridge", description="Route selected Engram projects to a second store and cloud "
+    p = Parser(prog="engram-bridge", allow_abbrev=False, description="Route selected Engram projects to a second store and cloud "
                                                   "(unofficial companion tool).")
     p.add_argument("--json", action="store_true")
     p.add_argument("--config", metavar="PATH")
@@ -41,7 +41,7 @@ def build_parser():
     sub.required = True
 
     def cmd(name, help):
-        return sub.add_parser(name, parents=[common], help=help, description=help)
+        return sub.add_parser(name, parents=[common], help=help, description=help, allow_abbrev=False)
 
     c = cmd("init", "create the config file (refuses to overwrite)")
     c.add_argument("--source", required=True, metavar="DIR", help="source Engram data directory")
@@ -49,7 +49,7 @@ def build_parser():
     t = cmd("target", "manage targets")
     tsub = t.add_subparsers(dest="target_command", metavar="ACTION", parser_class=Parser)
     tsub.required = True
-    ta = tsub.add_parser("add", parents=[common], help="add a target")
+    ta = tsub.add_parser("add", parents=[common], help="add a target", allow_abbrev=False)
     ta.add_argument("name")
     ta.add_argument("--store", required=True, metavar="DIR")
     ta.add_argument("--server", required=True, metavar="URL")
@@ -61,7 +61,8 @@ def build_parser():
     g.add_argument("--token-env", metavar="VAR")
     ta.add_argument("--no-configure-store", action="store_true",
                     help="do not run `engram cloud config --server URL` against the target store")
-    tr = tsub.add_parser("remove", parents=[common], help="remove a target from the config (never deletes data)")
+    tr = tsub.add_parser("remove", parents=[common], help="remove a target from the config (never deletes data)",
+                        allow_abbrev=False)
     tr.add_argument("name")
 
     cmd("list", "projects per target")

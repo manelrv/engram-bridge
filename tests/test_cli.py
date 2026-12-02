@@ -307,6 +307,27 @@ class Misc(Base):
                 self.assertTrue(err.startswith("usage: engram-bridge"))
                 self.assertIn(": error: ", err)
 
+    def test_option_abbreviations_are_not_accepted(self):
+        for argv in (["--j", "version"], ["--js", "run", "--unknown"], ["version", "--j"]):
+            with self.subTest(argv=argv):
+                rc, out, err = self.cli(*argv)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn("error:", err)
+        rc, out, err = self.cli("--j", "run", "--unknown", "--json")
+        self.assertEqual((rc, err), (2, ""))
+        self.assertFalse(json.loads(out)["ok"])
+        self.write_config()
+        rc, _, err = self.cli("run", "--tar", "alpha", "--dry-run")
+        self.assertEqual(rc, 2)
+        self.assertIn("unrecognized arguments", err)
+
+    def test_documented_full_option_names_still_work(self):
+        self.write_config()
+        self.assertEqual(self.cli("run", "--target", "alpha", "--dry-run", "--json")[0], 0)
+        self.assertEqual(self.cli("--json", "--config", self.cfg, "list")[0], 0)
+        self.assertEqual(self.cli("version", "--json")[0], 0)
+        self.assertEqual(self.cli("install-schedule", "--interval", "x")[0], 2)
+
     def test_help_is_unchanged_by_json_handling(self):
         for argv in (["--help"], ["run", "--help"], ["target", "add", "--help"]):
             with self.subTest(argv=argv):

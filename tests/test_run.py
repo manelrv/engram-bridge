@@ -86,6 +86,15 @@ class Run(Base):
         self.assertIn("cannot parse import output", doc["results"][0]["error"])
         self.assertNotIn("sync", [a[0] for a in self.argvs("tA")])
 
+    def test_undecodable_import_output_fails_before_sync(self):
+        self.set_raw("tA import", b"3 imported, 0 updated, 1 skipped \xff\n")
+        rc, doc, _ = self.cli_json("run", "--target", "alpha")
+        self.assertEqual(rc, 1)
+        self.assertFalse(doc["results"][0]["ok"])
+        self.assertIn("failed to run", doc["results"][0]["error"])
+        self.assertNotIn("sync", [a[0] for a in self.argvs("tA")])
+        self.assertFalse(self.state()["targets"]["alpha"]["a"]["ok"])
+
     def test_target_tokens_never_cross(self):
         self.cli("run")
         self.assertTrue(self.calls("tA") and self.calls("tB"))

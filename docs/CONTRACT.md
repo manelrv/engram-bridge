@@ -49,7 +49,7 @@ State (last results, pending remirrors): `state.json` next to the config file. M
 
 ## Commands
 
-All commands accept `--json` (machine output on stdout, human output suppressed) and `--config PATH`.
+All commands accept `--json` (machine output on stdout, human output suppressed) and `--config PATH`. Only exact option names are accepted: abbreviations such as `--j` are usage errors (exit `2`).
 
 | Command | Effect |
 |---|---|
@@ -123,7 +123,7 @@ loaded/enabled, `warn` otherwise (including unsupported platforms).
 ```
 `--dry-run` adds `"dry_run": true` and writes nothing. Unit files never contain tokens; they set `PATH` (engram's
 directory first) and, when set, `ENGRAM_BRIDGE_CONFIG` and `ENGRAM_BRIDGE_ENGRAM_BIN`. On Linux the units live in
-`${XDG_CONFIG_HOME:-~/.config}/systemd/user/`. A path or environment value containing a control character (line break, tab, …) is refused (exit `2`, nothing written). Unsupported platforms exit `2`.
+`${XDG_CONFIG_HOME:-~/.config}/systemd/user/`. A path or environment value containing a control character (line break, tab, …) is refused (exit `2`, nothing written), checked on the raw value before any path normalization. Unsupported platforms exit `2`.
 
 `doctor`:
 ```json
@@ -145,6 +145,11 @@ directory first) and, when set, `ENGRAM_BRIDGE_CONFIG` and `ENGRAM_BRIDGE_ENGRAM
   runs do not inherit your shell environment; use keychain/secret-tool.
 - Engram's own `Versions:` line of `engram cloud status` describes the *local* daemon, not the cloud server, so it is
   not used.
+
+Output from `engram` that is not valid UTF-8: in the version check and the source/target status checks, which run before
+any write, it is a safety refusal (exit `3`). Once a write has started (import, sync, remirror, enroll output) it is a
+failure to run that step: `run` and `add` exit `1` and write nothing further; `project` exits `2`. `run` records the
+refused or failed result in `state.json` as for any other failure.
 
 Errors and diagnostics never contain token values (redaction happens before any truncation).
 

@@ -79,6 +79,9 @@ class Sched(Base):
         self.assert_refused_for_control_chars(cfg=os.path.join(self.tmp, "a\nExecStartPre=/bin/evil.json"))
         self.assert_refused_for_control_chars(cfg=os.path.join(self.tmp, "a\tb.json"))
         self.assert_refused_for_control_chars(cfg=os.path.join(self.tmp, "a\x1bb.json"))
+        hidden = os.path.join(self.tmp, "bad\t", "..", "clean.json")  # normalization would erase the tab
+        self.assert_refused_for_control_chars(cfg=hidden)
+        self.assert_refused_for_control_chars(value_env={"ENGRAM_BRIDGE_CONFIG": hidden})
         self.assert_refused_for_control_chars(value_env={"ENGRAM_BRIDGE_ENGRAM_BIN": self.engram + "\n"})
         self.assert_refused_for_control_chars(
             value_env={"PATH": os.environ["PATH"] + os.pathsep + "/x\ny"})

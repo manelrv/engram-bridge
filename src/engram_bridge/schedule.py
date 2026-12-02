@@ -35,8 +35,15 @@ def run_tool(argv):
     return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
 
 
+def _refuse_control_characters(values):
+    for v in values:
+        if any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in v):
+            raise ConfigError("refusing to write a unit file: %r contains a control character" % v)
+
+
 def exe_path():
     argv0 = sys.argv[0] if sys.argv else ""
+    _refuse_control_characters([argv0])
     if os.path.basename(argv0) == "engram-bridge" and os.path.isfile(argv0):
         return os.path.abspath(argv0)
     found = shutil.which("engram-bridge")
@@ -47,12 +54,14 @@ def exe_path():
 
 def _env_vars(config_flag):
     engram_bin = os.environ.get("ENGRAM_BRIDGE_ENGRAM_BIN")
+    cfg = config_flag or os.environ.get("ENGRAM_BRIDGE_CONFIG")
+    # Raw values first: abspath/expanduser/dirname would normalize a hidden control character away.
+    _refuse_control_characters([v for v in (engram_bin, cfg, os.environ.get("PATH")) if v])
     found = shutil.which(engram_bin or "engram")
     dirs = [os.path.dirname(os.path.abspath(found))] if found else []
     dirs += [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
     path = os.pathsep.join(dict.fromkeys(dirs))
     env = {"PATH": path}
-    cfg = config_flag or os.environ.get("ENGRAM_BRIDGE_CONFIG")
     if cfg:
         env["ENGRAM_BRIDGE_CONFIG"] = os.path.abspath(os.path.expanduser(cfg))
     if engram_bin:
@@ -76,12 +85,6 @@ def _q(value):
     """Quote for a systemd unit value."""
     v = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
     return '"%s"' % v
-
-
-def _refuse_control_characters(values):
-    for v in values:
-        if any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in v):
-            raise ConfigError("refusing to write a unit file: %r contains a control character" % v)
 
 
 def render(plat, exe, interval, env):
