@@ -5,6 +5,8 @@ import io
 import json
 import os
 import pty
+import re
+import signal
 import select
 import struct
 import subprocess
@@ -342,6 +344,45 @@ class Refusals(Base):
         self.assertIn("tui", out)
 
 
+
+def screen_text(data, rows, cols):
+    """Minimal terminal emulation of what curses writes (cursor moves, clears, text): the visible screen lines."""
+    grid = [[" "] * cols for _ in range(rows)]
+    r = c = 0
+    text = data.decode("utf-8", "replace")
+    pos = 0
+    token = re.compile(r"\x1b\[([?0-9;]*)([A-Za-z@`])|\x1b[()][0-9A-Za-z]|\x1b[=>]")
+    while pos < len(text):
+        m = token.match(text, pos)
+        if m:
+            pos = m.end()
+            params, final = m.group(1), m.group(2)
+            if final is None or params.startswith("?"):
+                continue
+            nums = [int(n) if n else 0 for n in params.split(";")] if params else []
+            if final == "H":
+                r, c = (nums[0] or 1) - 1 if nums else 0, (nums[1] or 1) - 1 if len(nums) > 1 else 0
+            elif final == "G":
+                c = (nums[0] or 1) - 1 if nums else 0
+            elif final == "J" and nums[:1] in ([], [0], [2]):
+                if nums[:1] == [2]:
+                    grid = [[" "] * cols for _ in range(rows)]
+            elif final == "K":
+                for x in range(c, cols):
+                    grid[r][x] = " "
+            continue
+        ch = text[pos]
+        pos += 1
+        if ch == "\r":
+            c = 0
+        elif ch == "\n":
+            r = min(rows - 1, r + 1)
+        elif ch >= " " and r < rows and c < cols:
+            grid[r][c] = ch
+            c += 1
+    return ["".join(line).rstrip() for line in grid]
+
+
 class CursesSmoke(Base):
     """Real curses on a pseudo-terminal: start, show the panel, sync the selected target with `s`, quit with `q`."""
 
@@ -403,6 +444,67 @@ class CursesSmoke(Base):
                 proc.kill()
                 proc.wait()
             os.close(master)
+
+    def test_too_small_screen_shows_only_the_message(self):
+        self.write_config([self.target("alpha", "tA", ["a"])])
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 24, 0, 0))
+        env = dict(os.environ, TERM="xterm", PYTHONPATH=os.path.join(ROOT, "src"))
+        proc = subprocess.Popen([sys.executable, "-m", "engram_bridge.cli", "tui"], stdin=slave, stdout=slave,
+                                stderr=slave, env=env, close_fds=True)
+        os.close(slave)
+        try:
+            shown = self.read_until(master, b"too small")
+            shown += self.read_until(master, b"\0", 1)
+            self.assertEqual([l for l in screen_text(shown, 8, 24) if l], ["terminal too small"])
+            os.write(master, b"q")
+            self.read_until(master, b"\0", 2)
+            self.assertEqual(proc.wait(timeout=10), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+
+    def test_resizing_while_a_prompt_is_open_cancels_it_safely(self):
+        self.write_config([self.target("alpha", "tA", ["a"])])
+        with open(self.cfg, "rb") as f:
+            before = f.read()
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        env = dict(os.environ, TERM="xterm", PYTHONPATH=os.path.join(ROOT, "src"))
+        proc = subprocess.Popen([sys.executable, "-m", "engram_bridge.cli", "tui"], stdin=slave, stdout=slave,
+                                stderr=slave, env=env, close_fds=True)
+        os.close(slave)
+
+        def resize(rows, cols):
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            proc.send_signal(signal.SIGWINCH)
+
+        try:
+            self.read_until(master, b"alpha")
+            os.write(master, b"A")
+            self.read_until(master, b"Project name for alpha")
+            os.write(master, b"typed")
+            self.read_until(master, b"typed")
+            resize(6, 20)
+            shown = self.read_until(master, b"too small")
+            self.assertIn(b"too small", shown)
+            resize(24, 80)
+            shown += self.read_until(master, b"quit")
+            self.assertIn(b"quit", shown)
+            os.write(master, b"q")
+            shown += self.read_until(master, b"\0", 2)
+            self.assertNotIn(b"Traceback", shown)
+            self.assertEqual(proc.wait(timeout=10), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+        with open(self.cfg, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertFalse(os.path.exists(os.path.join(self.cfgdir, "state.json")))
 
     def test_start_sync_and_quit(self):
         self.write_config([self.target("alpha", "tA", ["a"])])

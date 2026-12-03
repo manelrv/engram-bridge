@@ -243,17 +243,25 @@ def _message_row(scr):
     return h - 1 - len(wrap_help(w))
 
 
-def _prompt(scr, curses, label, mask=False):
-    """One line of input at the bottom; Esc cancels (returns None). A masked value is never echoed."""
+def _too_small(scr):
+    """True when the panel (header, one list row, message and footer) does not fit the terminal."""
     h, w = scr.getmaxyx()
-    row = max(0, _message_row(scr))
+    return h - 4 - len(wrap_help(w)) < 1
+
+
+def _prompt(scr, curses, label, mask=False):
+    """One line of input at the bottom; Esc cancels (returns None). A masked value is never echoed. If a resize
+    leaves no room for the prompt it is cancelled (returns None) and the main loop shows the too-small message."""
     value, pending = "", b""
     curses.curs_set(1)
     try:
         while True:
+            if _too_small(scr):
+                return None
+            h, w = scr.getmaxyx()  # re-read every pass: the terminal may have been resized
+            row = _message_row(scr)
             shown = "*" * len(value) if mask else value
-            scr.move(row, 0)
-            scr.clrtoeol()
+            _put(scr, row, 0, " " * (w - 1), w - 1)
             _put(scr, row, 0, "%s: %s" % (label, shown), w - 1)
             scr.refresh()
             ch = scr.getch()  # get_wch is missing on non-wide curses builds (macOS system Python)
@@ -346,17 +354,17 @@ def _loop(scr, curses, model):
         cursor = min(cursor, max(0, len(rows) - 1))
         h, w = scr.getmaxyx()
         scr.erase()
-        _put(scr, 0, 0, "engram-bridge  config: %s" % model.config_in_use(), w - 1, curses.A_BOLD)
-        if model.error:
-            _put(scr, 2, 0, "error: %s" % model.error, w - 1)
         footer = wrap_help(w)
         room = h - 4 - len(footer)  # list rows: below the header, above the message and footer
         if room < 1:
-            _put(scr, 0, 0, "terminal too small", w - 1)
+            _put(scr, 0, 0, "terminal too small", w - 1)  # nothing else on screen
             scr.refresh()
             if scr.getch() in (ord("q"), 27):
                 return
             continue
+        _put(scr, 0, 0, "engram-bridge  config: %s" % model.config_in_use(), w - 1, curses.A_BOLD)
+        if model.error:
+            _put(scr, 2, 0, "error: %s" % model.error, w - 1)
         first = max(0, cursor - (room - 1))
         for i, row in enumerate(rows[first:first + room]):
             attr = curses.A_REVERSE if first + i == cursor else curses.A_BOLD if row.kind == "target" else 0
