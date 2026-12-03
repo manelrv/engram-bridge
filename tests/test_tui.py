@@ -882,8 +882,8 @@ class Look(ModelBase):
         self.assertLess(next(i for i, l in enumerate(lines) if "owing" in l), h)
         self.assertLess(h, next(i for i, l in enumerate(lines) if l.startswith("Actions")))
         for n in ("m-one", "m-two", "m-three"):
-            self.assertRegex(text, r"(?m)^  \U0001f512 %s$" % n)
-        self.assertRegex(text, r"(?m)^  \? +m-odd +enrollment unknown$")
+            self.assertRegex(text, r"(?m)^  \u25c7 %s$" % n)
+        self.assertRegex(text, r"(?m)^  \? m-odd +enrollment unknown$")
         self.assertRegex(text, r"(?m)^7 local-only \(not in any cloud\)$")
 
     def test_main_cloud_is_dimmed_and_the_heading_is_mauve(self):
@@ -903,7 +903,7 @@ class Look(ModelBase):
         many = dict(self.MAIN, enrolled=["e%02d" % i for i in range(30)], unknown=[])
         lines = self.frame(self.uni(), rows=20, cols=80, model=self.main_model(many)).lines()
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
-        shown = [l for l in lines[h + 1:] if l.startswith("  \U0001f512 ")]
+        shown = [l for l in lines[h + 1:] if l.startswith("  \u25c7 ")]
         more = [l for l in lines if l.startswith("  \u2026 ")]
         self.assertTrue(0 < len(shown) < 30)
         self.assertEqual(more, ["  \u2026 %d more" % (30 - len(shown))])
@@ -956,6 +956,23 @@ class Look(ModelBase):
 
     def test_unicode_check_covers_the_lock_glyph(self):
         self.assertIs(tui.glyphs("ascii"), tui.ASCII)
+        self.assertIs(tui.glyphs("utf-8"), tui.UNICODE)
+
+    def test_scrolling_actions_menu_says_where_the_cursor_is_and_reaches_quit(self):
+        m = self.main_model()
+        top = self.frame(self.uni(), rows=40, cols=100, model=m)
+        self.assertEqual(len(tui.ACTIONS), 11)
+        lines = top.lines()
+        self.assertTrue(any(l.startswith("Actions") and "1/11" in l for l in lines))
+        self.assertFalse(any(l.startswith("  Quit") for l in lines))
+
+    def test_every_action_is_reachable_with_the_section_and_enter_on_quit_exits(self):
+        keys = [9] + [ord("j")] * 10 + [10]  # focus the menu, move to Quit, Enter
+        scr = self.drive(keys, model=self.main_model(), rows=40, cols=100)
+        last = scr.frames[-1]
+        self.assertTrue(any("Actions" in l and "11/11" in l for l in last))
+        self.assertTrue(any(l.startswith("  \u25b8 Quit") for l in last))
+        self.assertFalse(scr.keys)  # the loop ended on Enter: nothing was left unread
 
     def test_targets_and_actions_keep_their_rows_at_the_minimum_size_with_the_section(self):
         lines = self.frame(self.uni(), rows=10, cols=84, model=self.main_model()).lines()

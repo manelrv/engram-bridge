@@ -60,11 +60,11 @@ FONT = {c: tuple("".join("\u2588\u2588" if p == "#" else "  " for p in row) for 
 BANNER = tuple("  ".join(FONT[c][i] for c in "BRIDGE") for i in range(5))
 BANDS = ("section", "title", "band_blue", "num", "num")  # pink, lavender, blue, teal, teal
 UNICODE = {"cursor": "\u25b8 ", "ok": "\u2713", "fail": "\u2717", "warn": "!", "sep": " \u2022 ", "rule": "\u2500",
-           "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026", "lock": "\U0001f512", "unknown": "? ",  # the lock is two cells wide: the unknown mark pads to match
+           "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026", "lock": "\u25c7",
            "dbox": ("\u2554", "\u2557", "\u255a", "\u255d", "\u2551", "\u2550"), "swap": "\u21c4", "dash": "\u2014",
            "banner": BANNER}
 ASCII = {"cursor": "> ", "ok": "+", "fail": "x", "warn": "!", "sep": " | ", "rule": "-", "box": ("+", "+", "+", "+", "|"),
-         "more": "...", "lock": "#", "unknown": "?", "dbox": ("+", "+", "+", "+", "|", "="), "swap": "<>", "dash": "-", "banner": ("BRIDGE",)}
+         "more": "...", "lock": "#", "dbox": ("+", "+", "+", "+", "|", "="), "swap": "<>", "dash": "-", "banner": ("BRIDGE",)}
 SEP = " \u2022 "  # the separator wrap_help measures; ASCII mode draws " | " (same width)
 
 
@@ -166,7 +166,7 @@ class Theme:
 def glyphs(encoding=None):
     """Unicode glyphs when the locale can encode them, ASCII otherwise."""
     try:
-        "\u25b8\u2713\u2717\u2022\u2500\u256d\u2026\u21c4\u2550\u2588\u2014\U0001f512".encode(encoding or locale.getpreferredencoding(False))
+        "\u25b8\u2713\u2717\u2022\u2500\u256d\u2026\u21c4\u2550\u2588\u2014\u25c7".encode(encoding or locale.getpreferredencoding(False))
         return UNICODE
     except (UnicodeEncodeError, LookupError):
         return ASCII
@@ -798,7 +798,7 @@ def _draw_main(scr, look, model, y, rows, width):
         _seg(scr, y, 0, _fit("main cloud: unavailable (%s)" % clean(model.main_error), width, g["more"]), th.attr("error"))
         return
     main = model.main
-    listed = [(g["lock"], n, "") for n in main["enrolled"]] + [(g["unknown"], n, "  enrollment unknown") for n in main["unknown"]]
+    listed = [(g["lock"], n, "") for n in main["enrolled"]] + [("?", n, "  enrollment unknown") for n in main["unknown"]]
     local = "%d local-only (not in any cloud)" % main["local_only"]
     if rows < 2 + len(listed) and rows < 4:  # no room for a useful list
         _seg(scr, y, 0, _fit("Main cloud (Engram): %d enrolled%s%d local-only" % (len(main["enrolled"]), g["sep"],
@@ -922,8 +922,10 @@ def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
         x = _seg(scr, y, 0, "Actions", th.attr("section"))
         if rows:
             row = rows[cursor]
-            _seg(scr, y, x + 2, clean("%s/%s" % (row.target, row.project) if row.project else row.target),
-                 th.attr("muted"))
+            x = _seg(scr, y, x + 2, clean("%s/%s" % (row.target, row.project) if row.project else row.target),
+                     th.attr("muted"))
+        if lay.a_rows < len(ACTIONS):  # the menu scrolls: say where the cursor is
+            _seg(scr, y, x + 2, "%d/%d" % (acur + 1, len(ACTIONS)), th.attr("muted"))
         first = max(0, acur - (lay.a_rows - 1))
         label_w = max(len(label) for label, _ in ACTIONS)
         for i, item in enumerate(ACTIONS[first:first + lay.a_rows]):
