@@ -1,4 +1,5 @@
 """S9.1: `engram-bridge tui`. Model/actions are tested without a terminal; a pty smoke test drives real curses."""
+import curses
 import errno
 import fcntl
 import io
@@ -14,6 +15,7 @@ import sys
 import termios
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from engram_bridge import schedule, tui
@@ -55,7 +57,7 @@ class Panel(ModelBase):
         a, b = [r.text for r in self.m.rows() if r.kind == "project"]
         self.assertIn("ok", a)
         self.assertIn("3 new, 0 upd, 1 skip", a)
-        self.assertIn("FAILED", b)
+        self.assertIn("failed", b)
         self.assertIn("boom", b)
 
     def test_failed_row_shows_the_last_line_of_the_error(self):
@@ -80,14 +82,15 @@ class Panel(ModelBase):
         for width in (60, 30, 100):
             lines = tui.wrap_help(width)
             self.assertTrue(all(len(l) <= width - 1 for l in lines), (width, lines))
-            self.assertEqual("  ".join(lines), tui.HELP)
+            self.assertEqual(tui.SEP.join(lines), tui.HELP)
         self.assertGreater(len(tui.wrap_help(60)), 1)
 
     def test_footer_wraps_inside_a_label_and_loses_no_word(self):
         for width in (12, 25, 40):
             lines = tui.wrap_help(width)
             self.assertTrue(all(len(l) <= width - 1 for l in lines), (width, lines))
-            self.assertEqual(" ".join(" ".join(lines).split()), " ".join(tui.HELP.split()))
+            self.assertEqual(" ".join(" ".join(lines).replace("\u2022", " ").split()),
+                             " ".join(tui.HELP.replace("\u2022", " ").split()))
 
     def test_pending_remirror_is_shown(self):
         self.set("tA import", "0 imported, 2 updated, 0 skipped\n")
@@ -343,6 +346,264 @@ class Refusals(Base):
         rc, out, _ = self.cli("--help")
         self.assertIn("tui", out)
 
+
+
+class FakeScreen:
+    """Records what is drawn: per cell (char, attr). `keys` feeds getch; `frames` keeps the screen at each refresh."""
+
+    def __init__(self, rows, cols, keys=(), count_bytes=False):
+        self.rows, self.cols, self.keys, self.frames, self.count_bytes = rows, cols, list(keys), [], count_bytes
+        self.erase()
+
+    def getmaxyx(self):
+        return self.rows, self.cols
+
+    def erase(self):
+        self.cells = {}
+
+    def addnstr(self, y, x, text, n, attr=0):
+        if self.count_bytes:  # like narrow curses: n is a byte count
+            text = text.encode("utf-8")[:n].decode("utf-8", "ignore")
+        for i, ch in enumerate(text[:n]):
+            if x + i < self.cols:
+                self.cells[(y, x + i)] = (ch, attr)
+
+    def move(self, y, x):
+        pass
+
+    def refresh(self):
+        self.frames.append(self.lines())
+
+    def getch(self):
+        return self.keys.pop(0)
+
+    def lines(self):
+        return ["".join(self.cells.get((y, x), (" ", 0))[0] for x in range(self.cols)).rstrip()
+                for y in range(self.rows)]
+
+    def attr_of(self, text):
+        """The attribute of the first cell of `text` on screen."""
+        for y, line in enumerate(self.lines()):
+            if text in line:
+                return self.cells[(y, line.index(text))][1]
+        raise AssertionError("%r not on screen: %r" % (text, self.lines()))
+
+
+def fake_curses(colors=0, change=False, has_colors=True):
+    """The curses names the look uses, with recorded colour calls instead of a terminal."""
+    names = {k: getattr(curses, k) for k in dir(curses) if k.startswith(("A_", "COLOR_", "KEY_"))}
+    c = SimpleNamespace(error=curses.error, COLORS=colors, calls=[], **names)
+    c.has_colors = lambda: has_colors
+    c.can_change_color = lambda: change
+    c.use_default_colors = lambda: c.calls.append(("default",))
+    c.init_color = lambda *a: c.calls.append(("color",) + a)
+    c.init_pair = lambda *a: c.calls.append(("pair",) + a)
+    c.color_pair = lambda n: n << 8
+    c.curs_set = lambda n: None
+    return c
+
+
+class Look(ModelBase):
+    PROJECTS = [
+        {"name": "ok-one", "last_run": {"time": "2026-12-03T09:41:07+01:00", "ok": True, "imported": 3, "updated": 1,
+                                        "skipped": 9, "pending_remirror": False, "error": None}},
+        {"name": "broken", "last_run": {"time": "2026-12-03T09:41:07+01:00", "ok": False, "imported": 0, "updated": 0,
+                                        "skipped": 0, "pending_remirror": False,
+                                        "error": "Exporting...\nengram: cloud: context deadline exceeded"}},
+        {"name": "owing", "last_run": {"time": "2026-12-03T09:41:07+01:00", "ok": True, "imported": 0, "updated": 2,
+                                       "skipped": 0, "pending_remirror": True, "error": None}},
+        {"name": "fresh", "last_run": None}]
+
+    def model(self):
+        m = tui.Model("/x/config.json")
+        m.targets = [{"name": "alpha", "server": "https://a.example", "projects": self.PROJECTS}]
+        return m
+
+    def frame(self, look, rows=24, cols=80, cursor=0, message="ready", tone="info", model=None):
+        scr = FakeScreen(rows, cols)
+        self.assertTrue(tui._render(scr, look, model or self.model(), cursor, message, tone))
+        return scr
+
+    def uni(self, c=None):
+        return tui.Look(tui.Theme(c or fake_curses(0, has_colors=False)), tui.UNICODE)
+
+    # --- colour degradation ---
+    def test_palette_maps_to_the_nearest_xterm_256_colour(self):
+        self.assertEqual(tui.nearest_256("000000"), 16)
+        self.assertEqual(tui.nearest_256("ffffff"), 231)
+        self.assertEqual(tui.nearest_256("808080"), 244)
+        self.assertEqual(tui.nearest_256("c4a7e7"), 182)  # lavender
+
+    def test_256_colours_without_redefinition_use_the_nearest_colours_and_the_default_background(self):
+        c = fake_curses(256, change=False)
+        tui.Theme(c)
+        self.assertIn(("default",), c.calls)
+        self.assertFalse([x for x in c.calls if x[0] == "color"])
+        pairs = [x for x in c.calls if x[0] == "pair"]
+        self.assertTrue(pairs)
+        self.assertEqual({x[3] for x in pairs}, {-1})
+        self.assertIn(tui.nearest_256(tui.PALETTE["lavender"]), {x[2] for x in pairs})
+        self.assertTrue(all(16 <= x[2] <= 255 for x in pairs))
+
+    def test_256_colours_with_redefinition_define_the_exact_palette(self):
+        c = fake_curses(256, change=True)
+        theme = tui.Theme(c)
+        defined = {x[1]: x[2:] for x in c.calls if x[0] == "color"}
+        self.assertEqual(len(defined), len(tui.PALETTE))
+        self.assertEqual(sorted(defined)[0], 256 - len(tui.PALETTE))
+        self.assertIn((0xc4 * 1000 // 255, 0xa7 * 1000 // 255, 0xe7 * 1000 // 255), defined.values())
+        self.assertEqual({x[2] for x in c.calls if x[0] == "pair"} - set(defined), set())
+        self.assertTrue(theme.attr("title") & c.A_BOLD)
+
+    def test_eight_colours_use_basic_colours_only(self):
+        c = fake_curses(8, change=True)
+        theme = tui.Theme(c)
+        self.assertFalse([x for x in c.calls if x[0] == "color"])
+        self.assertTrue(all(0 <= x[2] <= 7 for x in c.calls if x[0] == "pair"))
+        self.assertTrue(theme.attr("muted") & c.A_DIM)
+        self.assertTrue(theme.attr("error") & c.A_BOLD)
+
+    def test_without_colours_only_bold_dim_and_reverse_are_used(self):
+        c = fake_curses(0, has_colors=False)
+        theme = tui.Theme(c)
+        self.assertEqual([x for x in c.calls if x[0] in ("pair", "color")], [])
+        allowed = c.A_BOLD | c.A_DIM | c.A_REVERSE
+        self.assertTrue(all(a & ~allowed == 0 for a in theme.attrs.values()), theme.attrs)
+        self.assertTrue(theme.attr("selected") & c.A_REVERSE)
+        self.assertTrue(theme.attr("muted") & c.A_DIM)
+
+    # --- glyphs ---
+    def test_ascii_when_the_locale_is_not_utf8(self):
+        self.assertIs(tui.glyphs("ascii"), tui.ASCII)
+        self.assertIs(tui.glyphs("ANSI_X3.4-1968"), tui.ASCII)
+        self.assertIs(tui.glyphs("utf-8"), tui.UNICODE)
+
+    def test_ascii_frame_has_only_ascii_and_unicode_frame_has_the_glyphs(self):
+        c = fake_curses(0, has_colors=False)
+        m = self.model()
+        m.error = None
+        ascii_look = tui.Look(tui.Theme(c), tui.ASCII)
+        scr = self.frame(ascii_look, cursor=1, message="added x", tone="ok", model=m)
+        text = "\n".join(scr.lines())
+        self.assertTrue(text.isascii(), text)
+        self.assertIn(">   ok-one", text)
+        self.assertIn("x failed", text)
+        self.assertIn(" | ", text)
+        unicode_text = "\n".join(self.frame(self.uni(), cursor=1, message="added x", tone="ok").lines())
+        for glyph in ("▸   ok-one", "✓ ok", "✗ failed", "•", "─", "✓ added x"):
+            self.assertIn(glyph, unicode_text)
+
+    # --- render ---
+    def test_frame_layout(self):
+        scr = self.frame(self.uni(), cols=100, cursor=0)
+        lines = scr.lines()
+        self.assertEqual(lines[0], "engram-bridge  /x/config.json")
+        self.assertEqual(lines[1], "─" * 99)
+        self.assertEqual(lines[2], "▸ alpha  https://a.example")
+        self.assertRegex(lines[3], r"^    ok-one +✓ ok +3 new, 1 upd, 9 skip +12-03 09:41$")
+        self.assertRegex(lines[4], r"^    broken +✗ failed +engram: cloud: context deadline exceeded +12-03 09:41$")
+        self.assertNotIn("Exporting", lines[4])
+        self.assertRegex(lines[5], r"^    owing +✓ ok +! remirror pending +0 new, 2 upd, 0 skip +12-03 09:41$")
+        self.assertRegex(lines[6], r"^    fresh +never run$")
+        n = len(tui.wrap_help(100))
+        self.assertEqual(lines[-n - 2], "─" * 99)
+        self.assertEqual(lines[-n - 1], "ready")
+
+    def test_long_failure_cause_is_cut_with_an_ellipsis(self):
+        m = self.model()
+        m.targets[0]["projects"] = [dict(self.PROJECTS[1], last_run=dict(self.PROJECTS[1]["last_run"], error="x" * 200))]
+        line = self.frame(self.uni(), model=m).lines()[3]
+        self.assertRegex(line, r"x…  +12-03 09:41$")
+        self.assertLessEqual(len(line), 79)
+
+    def test_error_line_when_the_config_cannot_be_read(self):
+        m = tui.Model("/x/config.json")
+        m.error = "cannot read config"
+        self.assertEqual(self.frame(self.uni(), model=m).lines()[2], "✗ cannot read config")
+
+    def test_colour_roles_in_the_frame(self):
+        c = fake_curses(256, change=False)
+        look = self.uni(c)
+        th = look.theme
+        scr = self.frame(look, cursor=0, message="boom", tone="error")
+        self.assertEqual(scr.attr_of("engram-bridge"), th.attr("title"))
+        self.assertEqual(scr.attr_of("▸"), th.attr("selected"))
+        self.assertEqual(scr.attr_of("https://a.example"), th.attr("muted"))
+        self.assertEqual(scr.attr_of("✓ ok"), th.attr("ok"))
+        self.assertEqual(scr.attr_of("✗ failed"), th.attr("fail"))
+        self.assertEqual(scr.attr_of("never run"), th.attr("idle"))
+        self.assertEqual(scr.attr_of("remirror pending"), th.attr("warn"))
+        self.assertEqual(scr.attr_of("boom"), th.attr("error"))
+        self.assertEqual(scr.attr_of("j/k"), th.attr("key"))
+        self.assertEqual(scr.attr_of("sync all"), th.attr("muted"))
+        sections = self.frame(look, cursor=3).attr_of("alpha")
+        self.assertEqual(sections, th.attr("section"))
+        for tone, role in (("ok", "ok"), ("warn", "warn")):
+            self.assertEqual(self.frame(look, message="msg", tone=tone).attr_of("msg"), th.attr(role))
+
+    def test_multibyte_text_is_never_cut_by_a_byte_count(self):
+        scr = FakeScreen(24, 80, count_bytes=True)
+        self.assertTrue(tui._render(scr, self.uni(), self.model(), 0, "ready", "info"))
+        self.assertEqual(scr.lines()[1], "─" * 79)
+        self.assertIn("▸ alpha", scr.lines()[2])
+
+    def test_frame_does_no_io(self):
+        with mock.patch("builtins.open", side_effect=AssertionError("open")), \
+                mock.patch("subprocess.run", side_effect=AssertionError("run")), \
+                mock.patch("subprocess.Popen", side_effect=AssertionError("popen")):
+            self.frame(self.uni(fake_curses(256)))
+
+    def test_footer_lists_every_key_at_60_and_80_columns(self):
+        for cols in (60, 80):
+            lines = self.frame(self.uni(), cols=cols).lines()
+            footer = " ".join(lines[-len(tui.wrap_help(cols)):])
+            for key, _, label in (i.partition(": ") for i in tui.HELP_ITEMS):
+                self.assertIn(key + ": " + label, footer, (cols, key))
+            self.assertTrue(all(len(l) <= cols - 1 for l in lines[-len(tui.wrap_help(cols)):]), cols)
+
+    # --- movement ---
+    def test_j_and_k_move_like_down_and_up(self):
+        for down, up in ((ord("j"), ord("k")), (curses.KEY_DOWN, curses.KEY_UP)):
+            scr = FakeScreen(24, 80, [down, down, down, up, ord("q")])
+            c = fake_curses(0, has_colors=False)
+            m = self.model()
+            with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
+                tui._loop(scr, c, m)
+            marked = [[i for i, l in enumerate(f) if l.startswith("▸")] for f in scr.frames]
+            self.assertEqual(marked, [[2], [3], [4], [5], [4]])
+
+    def test_j_and_k_scroll_the_doctor_view(self):
+        lines = ["[ok] line %d" % i for i in range(30)]
+        scr = FakeScreen(10, 60, [ord("k"), ord("k"), ord("j"), ord("q")])
+        tui._LOOK = self.uni()
+        tui._show(scr, curses, "doctor", lines, checks=True)
+        first = [f[1].rstrip(" │") for f in scr.frames]
+        self.assertEqual(first, ["│ ✓ line 22", "│ ✓ line 21", "│ ✓ line 20", "│ ✓ line 21"])
+
+    def test_doctor_checks_get_a_glyph_and_a_role(self):
+        c = fake_curses(256)
+        look = self.uni(c)
+        tui._LOOK = look
+        scr = FakeScreen(10, 60, [ord("q")])
+        tui._show(scr, curses, "doctor", ["[ok] a: fine", "[warn] b: hmm", "[fail] c: bad"], checks=True)
+        frame = scr.frames[0]
+        self.assertTrue(frame[0].startswith("╭─ doctor ─"), frame[0])
+        self.assertEqual([l.rstrip(" │") for l in frame[1:4]], ["│ ✓ a: fine", "│ ! b: hmm", "│ ✗ c: bad"])
+        self.assertEqual(scr.attr_of("✓"), look.theme.attr("ok"))
+        self.assertEqual(scr.attr_of("!"), look.theme.attr("warn"))
+        self.assertEqual(scr.attr_of("✗"), look.theme.attr("fail"))
+        self.assertEqual(scr.attr_of("doctor"), look.theme.attr("section"))
+
+    def test_prompt_is_a_bordered_panel_with_a_masked_value(self):
+        tui._LOOK = self.uni()
+        keys = [ord(ch) for ch in "abc"] + [10]
+        scr = FakeScreen(24, 80, keys)
+        self.assertEqual(tui._prompt(scr, fake_curses(0), "Token (hidden)", mask=True), "abc")
+        frame = scr.frames[-1]
+        self.assertTrue(frame[-3].startswith("╭─ Token (hidden) ─"), frame[-3])
+        self.assertTrue(frame[-2].startswith("│ ***") and frame[-2].endswith("│"), frame[-2])
+        self.assertNotIn("abc", "".join(frame))
+        self.assertTrue(frame[-1].startswith("╰"), frame[-1])
 
 
 def screen_text(data, rows, cols):

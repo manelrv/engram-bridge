@@ -99,6 +99,8 @@ Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log 
 | `g` | refresh |
 | `q` / `Esc` | quit (or go back / cancel a prompt) |
 
+The panel uses the Rosé Pine look of the Engram and Gentle AI terminal tools: a lavender title with a rule under it, mauve target headings, `▸` on the selected row, `✓ ok` / `✗ failed` / `never run` statuses (the failure cause on the row, the time at the right edge), a yellow `! remirror pending`, thin bordered panels for prompts, doctor and the log, and a `key: action • …` help bar. It keeps your terminal's own background: exact colours when the terminal can redefine them, the nearest xterm-256 colours otherwise, the 8 basic colours on an 8-colour terminal, and bold/dim/reverse only without colour. With a non-UTF-8 locale it draws ASCII (`>`, `+`, `x`, `|`, `-`).
+
 Projects are never listed from Engram itself: you add the current directory's project or type a name.
 
 ## Gentle Shell
