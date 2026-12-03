@@ -45,14 +45,15 @@ def build_parser():
         return sub.add_parser(name, parents=[common], help=help, description=help, allow_abbrev=False)
 
     c = cmd("init", "create the config file (refuses to overwrite)")
-    c.add_argument("--source", required=True, metavar="DIR", help="source Engram data directory")
+    c.add_argument("--source", metavar="DIR",
+                   help="source Engram data directory (default: $ENGRAM_DATA_DIR, else ~/.engram)")
 
     t = cmd("target", "manage targets")
     tsub = t.add_subparsers(dest="target_command", metavar="ACTION", parser_class=Parser)
     tsub.required = True
     ta = tsub.add_parser("add", parents=[common], help="add a target", allow_abbrev=False)
     ta.add_argument("name")
-    ta.add_argument("--store", required=True, metavar="DIR")
+    ta.add_argument("--store", metavar="DIR", help="target store directory (default: ~/.engram-NAME)")
     ta.add_argument("--server", required=True, metavar="URL")
     g = ta.add_mutually_exclusive_group()
     g.add_argument("--token-keychain", metavar="SERVICE")
@@ -153,10 +154,11 @@ def cmd_init(args, out):
     path = cfgmod.config_path(args.config)
     if os.path.exists(path):
         raise ConfigError("config already exists at %s; refusing to overwrite" % path)
-    raw = {"version": 1, "source": {"store": _abs_store(args.source)}, "targets": []}
+    source = _abs_store(args.source or os.environ.get("ENGRAM_DATA_DIR") or "~/.engram")
+    raw = {"version": 1, "source": {"store": source}, "targets": []}
     cfgmod.validate(raw)
     cfgmod.save(path, raw)
-    out.emit({"ok": True, "path": path}, "created %s" % path)
+    out.emit({"ok": True, "path": path, "source": source}, "created %s (source store: %s)" % (path, source))
     return 0
 
 
@@ -171,7 +173,8 @@ def _read_stdin_token():
 def cmd_target_add(args, out):
     cfg = _load(args)
     raw = copy.deepcopy(cfg.raw)
-    t = {"name": args.name, "store": _abs_store(args.store), "server": args.server, "projects": []}
+    t = {"name": args.name, "store": _abs_store(args.store or "~/.engram-%s" % args.name),
+         "server": args.server, "projects": []}
     for flag, value in (("--token-keychain", args.token_keychain), ("--token-env", args.token_env)):
         if value == "":
             raise ConfigError("%s must not be empty" % flag)

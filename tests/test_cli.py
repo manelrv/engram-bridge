@@ -4,6 +4,7 @@ import os
 import stat
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 from engram_bridge import __version__, cli
 from tests.support import Base, status_out
@@ -38,6 +39,63 @@ class Init(Base):
         self.cli("init", "--source", "~/.engram")
         with open(self.cfg) as f:
             self.assertEqual(json.load(f)["source"]["store"], "~/.engram")
+
+
+class Defaults(Base):
+    """S13.2: `init` without --source and `target add` without --store use the documented defaults."""
+
+    def load(self):
+        with open(self.cfg) as f:
+            return json.load(f)
+
+    def test_init_without_source_uses_engram_data_dir_and_says_so(self):
+        with mock.patch.dict(os.environ, {"ENGRAM_DATA_DIR": self.src}):
+            rc, out, _ = self.cli("init")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.load()["source"]["store"], self.src)
+        self.assertIn(self.src, out)
+
+    def test_init_without_source_or_env_uses_home_engram_and_says_so(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ENGRAM_DATA_DIR")
+            rc, out, _ = self.cli("init")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.load()["source"]["store"], "~/.engram")
+        self.assertIn("~/.engram", out)
+
+    def test_init_default_is_reported_in_json_and_explicit_source_wins(self):
+        with mock.patch.dict(os.environ, {"ENGRAM_DATA_DIR": self.src}):
+            rc, doc, _ = self.cli_json("init")
+            self.assertEqual((rc, doc["ok"], doc["source"]), (0, True, self.src))
+        other = os.path.join(self.tmp, "explicit")
+        os.remove(self.cfg)
+        with mock.patch.dict(os.environ, {"ENGRAM_DATA_DIR": self.src}):
+            self.assertEqual(self.cli("init", "--source", other)[0], 0)
+        self.assertEqual(self.load()["source"]["store"], other)
+
+    def test_init_without_source_still_refuses_to_overwrite(self):
+        self.write_config()
+        with open(self.cfg, "rb") as f:
+            before = f.read()
+        rc, _, err = self.cli("init")
+        self.assertEqual(rc, 2)
+        self.assertIn("exists", err)
+        with open(self.cfg, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_target_add_without_store_uses_home_engram_name(self):
+        self.cli("init", "--source", self.src)
+        self.set(".engram-alpha cloud status", status_out(self.SERVERS["tA"]))
+        self.set(".engram-alpha cloud config", "ok\n")
+        rc, _, _ = self.cli("target", "add", "alpha", "--server", self.SERVERS["tA"], "--token-env", "MY_VAR")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.load()["targets"][0]["store"], "~/.engram-alpha")
+        self.assertEqual({c["data_dir"] for c in self.log() if c["argv"][0] == "cloud"},
+                         {os.path.expanduser("~/.engram-alpha")})
+
+    def test_target_add_still_requires_a_server(self):
+        self.cli("init", "--source", self.src)
+        self.assertEqual(self.cli("target", "add", "alpha")[0], 2)
 
 
 class TargetCmds(Base):
@@ -285,7 +343,7 @@ class Misc(Base):
         self.assertEqual(self.cli("bogus")[0], 2)
         self.assertEqual(self.cli("run", "--nope")[0], 2)
 
-    BAD = {"init": ["init"], "target": ["target"], "target add": ["target", "add", "x"],
+    BAD = {"target": ["target"], "target add": ["target", "add", "x"],
            "target remove": ["target", "remove"], "list": ["list", "--nope"], "add": ["add"],
            "remove": ["remove"], "run": ["run", "--unknown-option"], "status": ["status", "--nope"],
            "doctor": ["doctor", "--nope"], "install-schedule": ["install-schedule", "--interval", "x"],
