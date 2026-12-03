@@ -150,6 +150,10 @@ count_obs() { python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[
 
 WORK_MARK=MARK-WORK-$(openssl rand -hex 6) SIDE_MARK=MARK-SIDE-$(openssl rand -hex 6)
 
+SOURCE_PROBE_CFG="$LAB/source-probe.json"
+printf '{"version":1,"source":{"store":"%s"},"targets":[]}\n' "$SRC" >"$SOURCE_PROBE_CFG"
+if out=$(sandbox env PYTHONPATH="$REPO_IN/src" ENGRAM_BRIDGE_ENGRAM_BIN="$ENGRAM" python3 -m engram_bridge.cli --config "$SOURCE_PROBE_CFG" source --json) && jpy 'd["ok"] and d["total"] == 0' <<<"$out" && [ -z "$(ls -A "$SRC")" ]; then ok "source leaves an empty source directory untouched"; else bad "source leaves an empty source directory untouched"; fi
+
 echo "== seeding the source store (work: $WORK_MARK..., side: $SIDE_MARK...)"
 for i in 1 2 3; do
   eg "$SRC" save "work note $i" "$WORK_MARK body $i" --project work --topic "work/$i" >/dev/null

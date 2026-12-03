@@ -328,7 +328,7 @@ class DoctorView(ModelBase):
         self.assertTrue(any("target.server (alpha)" in l for l in lines), lines)
 
 
-SRC_LIST = ("Projects (5):\n" + "".join("  %s  1 obs  1 session(s)  0 prompt(s)\n" % n
+SRC_LIST = ("Projects (5):\n" + "".join("  %s  1 obs  1 session  0 prompts\n" % n
                                         for n in ("one", "two", "three", "four", "five")))
 
 
@@ -337,6 +337,7 @@ class MainCloudModel(ModelBase):
 
     def setUp(self):
         super().setUp()
+        open(os.path.join(self.src, "engram.db"), "w").close()  # an initialized Engram store
         self.set("src projects list", SRC_LIST)
         self.set("src cloud status --project", status_out("https://main.example", False))
         for n in ("one", "two"):
@@ -901,7 +902,7 @@ class Look(ModelBase):
 
     def test_short_space_lists_what_fits_then_n_more_and_keeps_the_local_only_line(self):
         many = dict(self.MAIN, enrolled=["e%02d" % i for i in range(30)], unknown=[])
-        lines = self.frame(self.uni(), rows=20, cols=80, model=self.main_model(many)).lines()
+        lines = self.frame(self.uni(), rows=40, cols=100, model=self.main_model(many)).lines()
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
         shown = [l for l in lines[h + 1:] if l.startswith("  \u25c7 ")]
         more = [l for l in lines if l.startswith("  \u2026 ")]
@@ -953,6 +954,12 @@ class Look(ModelBase):
     def test_render_does_no_io_with_the_section(self):
         with mock.patch.object(tui.Model, "call", side_effect=AssertionError("I/O while drawing")):
             self.frame(self.uni(), rows=40, cols=100, model=self.main_model())
+
+    def test_main_cloud_is_one_line_at_80x24(self):
+        scr = self.drive([ord("q")], model=self.main_model(), rows=24, cols=80)
+        lines = [line.strip() for line in scr.frames[0]]
+        self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only", lines)
+        self.assertFalse(any("\u25c7 m-one" in line for line in lines))
 
     def test_unicode_check_covers_the_lock_glyph(self):
         self.assertIs(tui.glyphs("ascii"), tui.ASCII)

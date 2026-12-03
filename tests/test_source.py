@@ -1,10 +1,11 @@
 """S11.1: `engram-bridge source` reads the main store's projects and cloud enrollment, never writing."""
 import json
+import os
 
 from tests.support import Base, status_out
 
-LIST = ("Projects (4):\n  alpha  3 obs  1 session(s)  0 prompt(s)\n  beta  10 obs  2 session(s)  1 prompt(s)\n"
-        "  gamma  1 obs  1 session(s)  0 prompt(s)\n  delta  0 obs  0 session(s)  0 prompt(s)\n")
+LIST = ("Projects (4):\n  alpha  3 obs  1 sessions  0 prompts\n  beta  10 obs  2 sessions  1 prompts\n"
+        "  gamma  1 obs  1 sessions  0 prompts\n  delta  0 obs  0 sessions  0 prompts\n")
 BAD = "cannot read the main store's project list (unsupported Engram output)"
 SRC = "https://main.example"
 
@@ -12,6 +13,7 @@ SRC = "https://main.example"
 class Source(Base):
     def setUp(self):
         super().setUp()
+        open(os.path.join(self.src, "engram.db"), "w").close()  # an initialized Engram store
         self.write_config([self.target("alpha", "tA", ["beta"])])
         self.set("src projects list", LIST)
         self.set("src cloud status --project", status_out(SRC, False))
@@ -67,11 +69,11 @@ class Source(Base):
         self.assertEqual([c["argv"] for c in self.log()], [["projects", "list"]])
 
     def test_unsupported_project_list_fails_closed_with_no_partial_data(self):
-        for text in ("", "Projects (2):\n  a  1 obs  1 session(s)  0 prompt(s)\n",  # count mismatch
-                     "Projects (1):\n  a  1 obs\n", "Projects:\n  a  1 obs  1 session(s)  0 prompt(s)\n",
-                     "Projects (1):\n  bad/name  1 obs  1 session(s)  0 prompt(s)\n",
-                     "Projects (2):\n  a  1 obs  1 session(s)  0 prompt(s)\n  a  1 obs  1 session(s)  0 prompt(s)\n",
-                     "Projects (1):\n  a  1 obs  1 session(s)  0 prompt(s)\nextra\n"):
+        for text in ("", "Projects (2):\n  a  1 obs  1 sessions  0 prompts\n",  # count mismatch
+                     "Projects (1):\n  a  1 obs\n", "Projects:\n  a  1 obs  1 sessions  0 prompts\n",
+                     "Projects (1):\n  bad/name  1 obs  1 sessions  0 prompts\n",
+                     "Projects (2):\n  a  1 obs  1 sessions  0 prompts\n  a  1 obs  1 sessions  0 prompts\n",
+                     "Projects (1):\n  a  1 obs  1 sessions  0 prompts\nextra\n"):
             self.set("src projects list", text)
             self.set("none version", "engram 3.7.2\n")
             rc, out, err = self.cli("source", "--json")
@@ -89,6 +91,26 @@ class Source(Base):
         self.set("src projects list", "", rc=1, err="boom")
         rc, doc, _ = self.cli_json("source")
         self.assertEqual((rc, doc["ok"]), (1, False))
+
+    def test_engram_372_aligned_singular_project_row(self):
+        self.set("src projects list", "Projects (1):\n  sample.project                    1 obs     1 session      0 prompts\n")
+        rc, doc, _ = self.cli_json("source")
+        self.assertEqual(rc, 0)
+        self.assertEqual((doc["total"], doc["local_only"]), (1, 1))
+
+    def test_final_project_row_must_fullmatch(self):
+        self.set("src projects list", "Projects (1):\n  alpha  1 obs  1 session  0 prompts \n")
+        rc, doc, _ = self.cli_json("source")
+        self.assertEqual((rc, doc), (1, {"ok": False, "error": BAD, "contract": 1}))
+
+    def test_an_uninitialized_source_store_is_total_zero_and_engram_never_runs(self):
+        import os
+        os.remove(os.path.join(self.src, "engram.db"))  # leaves an empty directory
+        rc, doc, _ = self.cli_json("source")
+        self.assertEqual((rc, doc), (0, {"ok": True, "store": self.src, "server": None, "enrolled": [],
+                                         "unknown": [], "routed": 0, "local_only": 0, "total": 0, "contract": 1}))
+        self.assertEqual(self.log(), [])
+        self.assertEqual(os.listdir(self.src), [])
 
     def test_help_lists_source(self):
         rc, out, _ = self.cli("--help")

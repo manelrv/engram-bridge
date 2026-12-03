@@ -51,14 +51,16 @@ def parse_enrollment(out, project):
     return m.group(1) == "enrolled"
 
 
-_PROJECT_LINE = re.compile(r"  (\S+)  \d+ obs  \d+ session\(s\)  \d+ prompt\(s\)")
+_PROJECT_LINE = re.compile(r"  (\S+) +\d+ obs +\d+ sessions? +\d+ prompts?")
 _PROJECT_HEADER = re.compile(r"Projects \((\d+)\):")
 
 
 def parse_projects(out, valid_name):
     """Names from `engram projects list`, fail closed: the `Projects (N):` header, every line in the exact format
     with a valid, unique name, and N lines. An empty store prints 'No projects found.'."""
-    lines = out.rstrip().splitlines()
+    lines = out.split("\n")
+    if lines[-1] == "":  # only the final line terminator is dropped; any other whitespace must fullmatch
+        lines.pop()
     if lines == ["No projects found."]:
         return []
     m = _PROJECT_HEADER.fullmatch(lines[0]) if lines else None

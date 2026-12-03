@@ -783,10 +783,10 @@ def _layout(h, w, look, stats, count, want=0):
         a_rows = min(len(ACTIONS), room) if room >= 1 else 0
         t_rows = min(need, avail - (a_rows + 1 if a_rows else 0))
         free = whole - t_rows - (a_rows + 1 if a_rows else 0)  # the kept row plus what the lists leave over
-        if keep and want > free and a_rows > MENU_FLOOR:  # the menu scrolls: it lends rows to the Main cloud list
+        if full and keep and want > free and a_rows > MENU_FLOOR:  # the menu scrolls: it lends rows to the Main cloud list
             lend = min(want - free, a_rows - MENU_FLOOR)
             a_rows, free = a_rows - lend, free + lend
-        return Layout(full, top, t_rows, a_rows, min(want, free) if keep else 0)
+        return Layout(full, top, t_rows, a_rows, min(want, free if full else 1) if keep else 0)
     return None
 
 

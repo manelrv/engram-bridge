@@ -97,6 +97,9 @@ SOURCE_LIST_ERROR = "cannot read the main store's project list (unsupported Engr
 def source_view(eng, cfg):
     """Read-only view of the source store: its projects and their cloud enrollment. Only `projects list` and
     `cloud status --project P` run, on the source store, without any token."""
+    if not os.path.exists(os.path.join(cfg.source, "engram.db")):  # not an initialized store: engram would create one
+        return {"ok": True, "store": cfg.source, "server": None, "enrolled": [], "unknown": [], "routed": 0,
+                "local_only": 0, "total": 0}
     try:
         names = eg.parse_projects(eng.run(cfg.source, ["projects", "list"]), cfgmod.PROJECT_RE.fullmatch)
     except BridgeError:

@@ -107,7 +107,7 @@ The look is the Rosé Pine palette of the Engram and Gentle AI terminal tools. O
 
 The banner and the stats card need 36 rows and 60 columns. On a smaller terminal (80x24 included) the header is one line (`⇄ engram-bridge  SYNC: OK n/m` and the config path) and the stats sit inline on the **Targets** heading, so the targets list and the menu stay visible; the Targets list scrolls (`n/m` shows the cursor position) and the menu is hidden only when there is no room left for it.
 
-Projects are never listed from Engram itself: you add the current directory's project or type a name.
+Projects you route are never picked from a list: you add the current directory's project or type a name. Under the targets, a dimmed, read-only **Main cloud** section shows the main store's projects that are enrolled in Engram's own cloud (`◇`, `#` in ASCII; `?` when unknown) and how many are local-only. They are managed by Engram (`engram cloud enroll`), not by engram-bridge; the section is read with `engram-bridge source` at startup and on `g`, and is never selectable. On small terminals it is the one line `Main cloud (Engram): n enrolled • m local-only`.
 
 ## Gentle Shell
 
