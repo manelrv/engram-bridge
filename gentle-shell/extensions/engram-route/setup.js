@@ -1,13 +1,16 @@
 // /engram-route setup: guided first run for a missing engram-bridge config (S13.4).
 // Same questions as `engram-bridge setup`, asked with the panel's prompts; the engine does the work
 // through `init` (no --source) and `target add … --token-stdin` (no --store). The token goes to stdin only.
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { runEngine, TARGET_RE } from "./engine.js";
-import { KEYCHAIN, SECRET_SERVICE, KEYCHAIN_VALUE_RE, ATTRIBUTE_RE, CONTROL_RE, NOT_INTERACTIVE, maskedInput, addTarget } from "./tui.js";
+import { KEYCHAIN, SECRET_SERVICE, KEYCHAIN_VALUE_RE, ATTRIBUTE_RE, CONTROL_RE, maskedInput, addTarget } from "./tui.js";
 
+const SETUP_NOT_INTERACTIVE = "engram-route setup needs an interactive Pi session (terminal UI).";
 const NO_TOKEN = "No token (tokenless localhost only)";
 
 export async function runSetup(ctx, api) {
-  if (!ctx.hasUI || (ctx.mode !== undefined && ctx.mode !== "tui")) return ctx.ui.notify(NOT_INTERACTIVE.replace("tui", "setup"), "warning");
+  if (!ctx.hasUI || (ctx.mode !== undefined && ctx.mode !== "tui")) return ctx.ui.notify(SETUP_NOT_INTERACTIVE, "warning");
   const say = (m, l = "info") => ctx.ui.notify(m, l);
   const cancelled = () => say("Cancelled.");
   const bad = (m) => say(m, "error");
@@ -18,11 +21,15 @@ export async function runSetup(ctx, api) {
   };
 
   // A config exists unless the engine says exactly that it is missing (exit 2, contract 1, "config not found").
+  // Coupled to the engine's `list` error text ("config not found at …", docs/CONTRACT.md); keep this narrow:
+  // any other failure is reported, never treated as "no config".
   const probe = await runEngine(["list", "--json"], api.QUERY_TIMEOUT_MS);
   const missingConfig = probe.code === 2 && !probe.unsupportedContract && typeof probe.json?.error === "string" && probe.json.error.startsWith("config not found");
   if (probe.code === 0 && api.queryOk(probe.json)) {
     say("An engram-bridge config already exists, so setup has nothing to initialise.");
-    if (await ctx.ui.confirm("Add target", "Add another target now?")) await addTarget(ctx, api);
+    const more = await ctx.ui.confirm("Add target", "Add another target now?");
+    if (more === undefined || more === null) return cancelled();
+    if (more) await addTarget(ctx, api);
     return;
   }
   if (!missingConfig) return bad(api.engineError(probe, "list"));
@@ -59,21 +66,30 @@ export async function runSetup(ctx, api) {
     if (token === "" || CONTROL_RE.test(token)) return bad("Empty token: nothing saved.");
   }
 
-  const summary = `Create the config (main store: the detected Engram store), add target '${name}' (server ${server}, store ~/.engram-${name}) and keep the token in ${where}?${token === undefined ? "" : " The token goes to the engine on stdin only."}`;
+  const mainStore = process.env.ENGRAM_DATA_DIR || join(homedir(), ".engram");
+  const summary = `Create the config (detected main store: ${mainStore}), add target '${name}' (server ${server}, store ~/.engram-${name}) and keep the token in ${where}?${token === undefined ? "" : " The token goes to the engine on stdin only."}`;
   if (!(await ctx.ui.confirm("Set up engram-bridge", summary))) return cancelled();
 
-  if (!(await api.mutate("init", ["init", "--json"], "Config created.", ctx))) return;
+  const init = await runEngine(["init", "--json"], api.QUERY_TIMEOUT_MS);
+  // The engine refuses a source that is not an initialized Engram store (exit 2): show its error and stop.
+  if (!(init.code === 0 && init.json?.ok === true)) return bad(api.engineError(init, "init"));
+  const source = typeof init.json.source === "string" ? api.clean(init.json.source) : "";
+  say(source ? `Config created. Main store: ${source}` : "Config created.");
   const r = await runEngine(["target", "add", name, "--server", server, ...tokenArgs, ...(token === undefined ? [] : ["--token-stdin"]), "--json"],
     api.QUERY_TIMEOUT_MS, token === undefined ? undefined : `${token}\n`);
   if (!(r.code === 0 && r.json?.ok === true)) return bad(`${api.engineError(r, "target add", token)} (the config was created; run /engram-route setup again or add the target with /engram-route tui)`);
   say(`Target '${name}' added.`);
 
-  if (await ctx.ui.confirm("Add current project", `Route the current directory's project to '${name}'?`)) {
+  const addProject = await ctx.ui.confirm("Add current project", `Route the current directory's project to '${name}'?`);
+  if (addProject === undefined || addProject === null) return cancelled();
+  if (addProject) {
     const cur = await api.resolveProject({}, ctx);
     if (cur.project) await api.handler(`add ${name} --project ${cur.project}`, ctx);
     else if (cur.error) bad(cur.error);
   }
-  if (await ctx.ui.confirm("Install schedule", "Install the scheduled sync (launchd / systemd timer)?")) {
+  const schedule = await ctx.ui.confirm("Install schedule", "Install the scheduled sync (launchd / systemd timer)?");
+  if (schedule === undefined || schedule === null) return cancelled();
+  if (schedule) {
     await api.mutate("install-schedule", ["install-schedule", "--json"], "Schedule installed.", ctx);
   }
   say("Setup done. Next: /engram-route (status), /engram-route sync, /engram-route tui, or `engram-bridge doctor`.");

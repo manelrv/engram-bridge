@@ -745,3 +745,60 @@ test("setup: refused optional steps still report; failed schedule is an error no
     });
   } finally { e.done(); }
 });
+
+test("setup: Esc at Add current project cancels setup before the schedule", async () => {
+  const e = setupEnv();
+  try {
+    const h = harness({ input: ["", "http://localhost:18080"], select: ["No token"], confirm: [true, undefined, true] });
+    await h.cmd.handler("setup", h.ctx);
+    assert.equal(h.notes.at(-1).m, "Cancelled.");
+    assert.deepEqual(setupCalls(e).map((args) => args[0]), ["list", "init", "target"]);
+  } finally { e.done(); }
+});
+
+test("setup: Esc at Install schedule says Cancelled., not Setup done.", async () => {
+  const e = setupEnv();
+  try {
+    const h = harness({ input: ["", "http://localhost:18080"], select: ["No token"], confirm: [true, false, undefined] });
+    await h.cmd.handler("setup", h.ctx);
+    assert.equal(h.notes.at(-1).m, "Cancelled.");
+    assert.ok(!h.notes.some((n) => /Setup done/.test(n.m)));
+    assert.ok(!setupCalls(e).some((c) => c[0] === "install-schedule"));
+  } finally { e.done(); }
+});
+
+test("setup: Esc at the existing-config Add target offer says Cancelled.", async () => {
+  const e = setupEnv({ list: { stdout: LIST } });
+  try {
+    const h = harness({ confirm: [undefined] });
+    await h.cmd.handler("setup", h.ctx);
+    assert.equal(h.notes.at(-1).m, "Cancelled.");
+    assert.deepEqual(setupCalls(e), [["list", "--json"]]);
+  } finally { e.done(); }
+});
+
+test("setup: shows the detected main store before init and the engine's source after", async () => {
+  const e = setupEnv({ init: { stdout: { contract: 1, ok: true, source: "/data/main-store" } } });
+  const saved = process.env.ENGRAM_DATA_DIR;
+  process.env.ENGRAM_DATA_DIR = "/data/detected";
+  try {
+    const h = harness({ input: ["", "http://localhost:18080"], select: ["No token"], confirm: [true, false, false] });
+    await h.cmd.handler("setup", h.ctx);
+    const confirmMsg = h.shown.find((s) => s.title === "Set up engram-bridge").msg;
+    assert.match(confirmMsg, /detected main store: \/data\/detected/);
+    assert.ok(h.notes.some((n) => /Config created\./.test(n.m) && n.m.includes("/data/main-store")));
+  } finally { if (saved === undefined) delete process.env.ENGRAM_DATA_DIR; else process.env.ENGRAM_DATA_DIR = saved; e.done(); }
+});
+
+test("setup: engine refusing a non-initialized store shows its error and stops", async () => {
+  const e = setupEnv({ init: { code: 2, stdout: { contract: 1, ok: false, error: "source /x/.engram is not an initialized Engram store (no engram.db)\u001b[31m" } } });
+  try {
+    const h = harness({ input: ["", "http://localhost:18080"], select: ["No token"], confirm: [true, true, true] });
+    await h.cmd.handler("setup", h.ctx);
+    const last = h.notes.at(-1);
+    assert.equal(last.l, "error");
+    assert.match(last.m, /not an initialized Engram store \(no engram\.db\)/);
+    assert.ok(!/\u001b/.test(last.m));
+    assert.deepEqual(setupCalls(e).map((c) => c[0]), ["list", "init"]);
+  } finally { e.done(); }
+});
