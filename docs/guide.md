@@ -150,6 +150,8 @@ engram-bridge project                                  # which project is this d
 engram-bridge project --cwd ~/code/notes               # …for another directory
 ```
 
+If the project has no memories in the main store yet, `add` still succeeds and says so (`my-side-project has no memories in the main store yet; engram-bridge will copy it once it has some`). Until it has some, `run` shows it as `waiting: no memories yet` (not a failure, exit code unaffected, and the dashboard counts it as `k WAITING`, not failed); the first run after Engram records a memory copies it.
+
 `add` stops with exit 3 if the main store's cloud already has the project enrolled, if another target lists it, or if the target's server check fails. Project names are letters, digits, `.`, `_`, `-` (not starting with a symbol). The bridge never lists projects for you to pick: you route the current directory's project or type a name.
 
 Several targets (client A / client B):
@@ -304,6 +306,7 @@ Start with `engram-bridge doctor` (add `--json` for scripts). Each line is `[sta
 | `token source … is already used by target …` (exit 3) | Another target uses the same Keychain service and account (or `secret-tool` attributes); storing would overwrite its token. | Use a different service name or attributes for this target. |
 | `tui needs an interactive terminal` (exit 2); `terminal too small` | No TTY, or the window is too small. | Run it in a real terminal; enlarge the window (39 rows by 77 columns for the full banner). |
 | `schedule.installed` warn | No launchd agent / systemd timer, one installed but not loaded or enabled, or an unsupported platform. | `engram-bridge install-schedule`. |
+| `waiting: no memories yet` in `run`, `status` or the panel | The project is routed but has no memories in the main store yet (Engram answers `engram: unknown project: NAME`). Not a failure. | Nothing: it is copied on the first run after a memory is saved for it. If you expected memories, check the project name with `engram-bridge source` and `engram projects list`. |
 | Pending remirror in `status` | An update needs a full re-push that failed. | Fix the error shown; the next run retries. |
 
 ## Exit codes

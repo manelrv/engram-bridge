@@ -5,6 +5,14 @@ class BridgeError(Exception):
     """A runtime failure (exit code 1)."""
 
 
+class CommandFailed(BridgeError):
+    """engram ran and exited non-zero; keeps the exit code and the raw output for exact matching."""
+
+    def __init__(self, message, returncode, output):
+        super().__init__(message)
+        self.returncode, self.output = returncode, output
+
+
 class ConfigError(BridgeError):
     """Invalid usage or configuration (exit code 2)."""
 

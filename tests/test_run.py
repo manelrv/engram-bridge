@@ -375,7 +375,8 @@ class Run(Base):
         rc, _, _ = self.cli_json("add", "c", "--target", "alpha")
         self.assertEqual(rc, 0)
         self.assertEqual([(r["kind"], r["argv"][1]) for r in self.log() if r["kind"] != "none"],
-                         [("src", "status"), ("tA", "status"), ("tA", "enroll")])
+                         [("src", "status"), ("tA", "status"), ("tA", "enroll"),
+                          ("src", "list")])  # the last one is the S14 note: read-only listing after the add
 
     def test_server_line_without_space_is_refused(self):
         self.set("tA cloud status", status_out(self.SERVERS["tA"], True) + "Server:https://wrong.example\n")

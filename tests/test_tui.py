@@ -113,6 +113,41 @@ class Panel(ModelBase):
             self.assertNotIn("\x1b", r.text)
 
 
+class Waiting(ModelBase):
+    def test_a_waiting_project_is_listed_as_waiting_not_failed(self):
+        self.set("src export@a", "engram: unknown project: {project}\n", rc=1)
+        self.assertEqual(self.cli("run", "--target", "alpha")[0], 0)
+        self.m.refresh()
+        text = self.m.rows()[1].text
+        self.assertRegex(text, r"^  a  waiting: no memories yet  \d{4}-")
+        self.assertNotIn("failed", text)
+
+    def test_sync_reports_waiting_without_failing(self):
+        self.set("src export@a", "engram: unknown project: {project}\n", rc=1)
+        ok, msg = self.m.sync("alpha", "a")
+        self.assertTrue(ok, msg)
+        self.assertEqual(msg, "alpha/a: waiting (no memories yet)")
+
+    def test_add_shows_the_note_when_the_project_has_no_memories(self):
+        self.set("src projects list", "Projects (1):\n  other  1 obs  1 session  0 prompts\n")
+        ok, msg = self.m.add_current("alpha")
+        self.assertTrue(ok, msg)
+        self.assertEqual(msg, "added cur to alpha; cur has no memories in the main store yet; "
+                              "engram-bridge will copy it once it has some")
+
+    def test_existing_rows_and_messages_are_unchanged(self):
+        self.assertEqual(self.cli("run")[0], 0)
+        self.set("tB import", "", rc=1, err="boom")
+        self.cli("run", "--target", "beta")
+        self.m.refresh()
+        a, b = [r.text for r in self.m.rows() if r.kind == "project"]
+        self.assertRegex(a, r"^  a  ok, 3 new, 0 upd, 1 skip  \d{4}-\S+$")
+        self.assertRegex(b, r"^  b  failed: engram import exited 1: boom  \d{4}-\S+$")
+        self.assertEqual(self.m.sync("alpha", "a"), (True, "alpha/a: ok (3 new, 0 upd, 1 skip)"))
+        ok, msg = self.m.add_current("alpha")
+        self.assertEqual((ok, msg), (True, "added cur to alpha"))
+
+
 class Sync(ModelBase):
     def test_sync_one_project(self):
         ok, msg = self.m.sync("alpha", "a")
@@ -714,6 +749,31 @@ class Look(ModelBase):
         self.assertEqual(scr.attr_of("BRIDGE DEGRADED"), th.attr("error", True))
         self.assertEqual(scr.attr_of("SYNC: 1 FAILED"), th.attr("fail", True))
         self.assertEqual(scr.attr_of("1 PENDING"), th.attr("warn", True))
+
+    WAITING = {"name": "young", "last_run": {"time": "2026-12-03T09:41:07+01:00", "ok": True, "imported": 0,
+                                             "updated": 0, "skipped": 0, "pending_remirror": False, "error": None,
+                                             "waiting": True}}
+
+    def test_a_waiting_project_is_not_failed_in_the_stats_banner_and_sync_status(self):
+        m = self.model_of([self.PROJECTS[0], self.WAITING])
+        stats = tui.stats_of(m)
+        self.assertEqual(stats, tui.Stats(targets=1, projects=2, ok=1, failed=0, pending=0, waiting=1))
+        self.assertEqual(tui.stat_lines(stats), [(1, "target"), (2, "projects routed"), (1, "ok"), (1, "waiting")])
+        self.assertEqual(tui.sync_parts(stats, None), [("SYNC: OK 1/2", "ok"), ("1 WAITING", "idle")])
+        self.assertFalse(tui.degraded(stats, None))
+        scr = self.frame(self.uni(fake_curses(256)), rows=40, cols=100, model=m)
+        self.assertIn("⇄ BRIDGE ONLINE", scr.lines()[1])
+        self.assertTrue(scr.lines()[1].rstrip(" ║").endswith("SYNC: OK 1/2  1 WAITING"), scr.lines()[1])
+        failed = tui.stats_of(self.model_of([self.PROJECTS[1], self.WAITING]))
+        self.assertEqual(tui.sync_parts(failed, None), [("SYNC: 1 FAILED", "fail"), ("1 WAITING", "idle")])
+
+    def test_a_waiting_row_says_so_without_the_failure_glyph(self):
+        look = self.uni(fake_curses(256))
+        scr = self.frame(look, model=self.model_of([self.WAITING]))
+        line = scr.lines()[3]
+        self.assertRegex(line, r"^    young +… waiting +no memories yet +12-03 09:41$")
+        self.assertNotIn("✗", line)
+        self.assertEqual(scr.attr_of("… waiting"), look.theme.attr("idle"))
 
     def test_status_row_online_with_sync_counts(self):
         look = self.uni(fake_curses(256))

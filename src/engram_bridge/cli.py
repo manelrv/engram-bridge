@@ -295,7 +295,9 @@ def cmd_add(args, out):
     raw = copy.deepcopy(cfg.raw)
     next(t for t in raw["targets"] if t["name"] == target.name)["projects"].append(args.project)
     _write(cfg.path, raw)
-    out.emit({"ok": True}, "added %s to target %s" % (args.project, target.name))
+    note = bridge.waiting_note(args.project) if bridge.source_lacks(eng, cfg, args.project) else None
+    out.emit(dict({"ok": True}, **({"warning": note} if note else {})),
+             "added %s to target %s%s" % (args.project, target.name, "\n" + note if note else ""))
     return 0
 
 
@@ -331,6 +333,8 @@ def cmd_run(args, out):
     for r in results:
         if args.dry_run:
             lines.append("%s/%s: would export (source) -> import -> sync --cloud (target)" % (r.target, r.project))
+        elif r.waiting:
+            lines.append("%s/%s: waiting: no memories yet in the main store" % (r.target, r.project))
         elif r.ok:
             lines.append("%s/%s: %d imported, %d updated, %d skipped" % (r.target, r.project, r.imported,
                                                                          r.updated, r.skipped))
@@ -354,8 +358,9 @@ def cmd_status(args, out):
     for t in targets:
         for p in t["projects"]:
             r = p["last_run"]
-            what = "never run" if not r else "%s at %s%s" % ("ok" if r["ok"] else "FAILED (%s)" % r["error"], r["time"],
-                                                              " [remirror pending]" if r["pending_remirror"] else "")
+            what = "never run" if not r else "%s at %s%s" % (
+                "waiting: no memories yet" if r.get("waiting") else "ok" if r["ok"] else "FAILED (%s)" % r["error"],
+                r["time"], " [remirror pending]" if r["pending_remirror"] else "")
             lines.append("%s/%s: %s" % (t["name"], p["name"], what))
     out.emit({"targets": targets}, "\n".join(lines))
     return 0

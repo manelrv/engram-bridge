@@ -10,7 +10,7 @@ from datetime import datetime
 from . import config as cfgmod
 from . import engram as eg
 from . import tokens
-from .errors import BridgeError, ConfigError, ParseError, SafetyError
+from .errors import BridgeError, CommandFailed, ConfigError, ParseError, SafetyError
 
 ERROR_LIMIT = 300
 
@@ -27,11 +27,14 @@ class Result:
     pending_remirror: bool = False
     error: str | None = None
     refused: bool = False
+    waiting: bool = False  # the project has no memories in the main store yet
 
     def to_json(self):
         d = asdict(self)
         del d["refused"]
-        return d
+        if not d.pop("waiting"):  # the field exists only for a waiting project: other replies are unchanged
+            return d
+        return dict(d, waiting=True)
 
 
 def make_engram(cfg):
@@ -55,10 +58,13 @@ def last_run(state, target, project):
     entry = state["targets"].get(target, {}).get(project)
     if not isinstance(entry, dict):
         return None
-    return {"time": entry.get("time"), "ok": bool(entry.get("ok")), "imported": entry.get("imported", 0),
-            "updated": entry.get("updated", 0), "skipped": entry.get("skipped", 0),
-            "pending_remirror": bool(entry.get("pending_remirror")),
-            "error": eg.redact(entry["error"])[:ERROR_LIMIT] if entry.get("error") else None}
+    doc = {"time": entry.get("time"), "ok": bool(entry.get("ok")), "imported": entry.get("imported", 0),
+           "updated": entry.get("updated", 0), "skipped": entry.get("skipped", 0),
+           "pending_remirror": bool(entry.get("pending_remirror")),
+           "error": eg.redact(entry["error"])[:ERROR_LIMIT] if entry.get("error") else None}
+    if entry.get("waiting") is True:
+        doc["waiting"] = True
+    return doc
 
 
 def check_server(eng, target, token=None):
@@ -95,20 +101,39 @@ def source_enrolled(eng, cfg, project):
 SOURCE_LIST_ERROR = "cannot read the main store's project list (unsupported Engram output)"
 
 
+def source_projects(eng, cfg):
+    """The main store's project names through the fail-closed parser; any failure is a BridgeError."""
+    try:
+        out = eng.run(cfg.source, ["projects", "list"])
+    except BridgeError as ex:  # engram could not run: report why, not "unsupported output"
+        raise BridgeError("".join("?" if unicodedata.category(c) == "Cc" else c for c in str(ex)))
+    try:
+        return eg.parse_projects(out, cfgmod.PROJECT_RE.fullmatch)
+    except ParseError:
+        raise BridgeError(SOURCE_LIST_ERROR)
+
+
+def waiting_note(project):
+    return "%s has no memories in the main store yet; engram-bridge will copy it once it has some" % project
+
+
+def source_lacks(eng, cfg, project):
+    """True only when the main store's project list was read and does not contain `project`."""
+    if not os.path.exists(os.path.join(cfg.source, "engram.db")):
+        return False
+    try:
+        return project not in source_projects(eng, cfg)
+    except BridgeError:
+        return False
+
+
 def source_view(eng, cfg):
     """Read-only view of the source store: its projects and their cloud enrollment. Only `projects list` and
     `cloud status --project P` run, on the source store, without any token."""
     if not os.path.exists(os.path.join(cfg.source, "engram.db")):  # not an initialized store: engram would create one
         return {"ok": True, "store": cfg.source, "server": None, "enrolled": [], "unknown": [], "routed": 0,
                 "local_only": 0, "total": 0}
-    try:
-        out = eng.run(cfg.source, ["projects", "list"])
-    except BridgeError as ex:  # engram could not run: report why, not "unsupported output"
-        raise BridgeError("".join("?" if unicodedata.category(c) == "Cc" else c for c in str(ex)))
-    try:
-        names = eg.parse_projects(out, cfgmod.PROJECT_RE.fullmatch)
-    except ParseError:
-        raise BridgeError(SOURCE_LIST_ERROR)
+    names = source_projects(eng, cfg)
     enrolled, unknown, server = [], [], None
     for name in names:
         try:
@@ -136,7 +161,13 @@ def bridge_project(eng, cfg, target, token, r, tmp):
     p = r.project
     ensure_not_source_enrolled(eng, cfg, p)
     path = os.path.join(tmp, p + ".json")
-    eng.run(cfg.source, ["export", path, "--project", p])
+    try:
+        eng.run(cfg.source, ["export", path, "--project", p])
+    except CommandFailed as ex:
+        if ex.returncode == 1 and ex.output in ("engram: unknown project: %s\n" % p, "engram: unknown project: %s" % p):
+            r.waiting = True  # exactly Engram's "no such project" line, nothing else: no memories yet
+            return
+        raise
     check_server(eng, target, token)
     out = eng.run(target.store, ["import", path], token)
     try:
@@ -197,7 +228,8 @@ def run(cfg, eng, target=None, project=None, dry_run=False):
         for r in results:
             state["targets"].setdefault(r.target, {})[r.project] = {
                 "time": now, "ok": r.ok, "imported": r.imported, "updated": r.updated,
-                "skipped": r.skipped, "pending_remirror": r.pending_remirror, "error": r.error}
+                "skipped": r.skipped, "pending_remirror": r.pending_remirror, "error": r.error,
+                **({"waiting": True} if r.waiting else {})}
         if results:
             cfgmod.save(cfgmod.state_path(cfg.path), state)
     return results

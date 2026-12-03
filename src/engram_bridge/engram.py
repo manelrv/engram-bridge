@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 
-from .errors import BridgeError, ParseError
+from .errors import BridgeError, CommandFailed, ParseError
 
 ENV_PREFIX = "ENGRAM_"  # every inherited Engram control, and this tool's own ENGRAM_BRIDGE_* variables
 TIMEOUT = 900
@@ -137,5 +137,6 @@ class Engram:
         # Keep stderr on its own lines so it can never complete a stdout line the parsers read.
         out = stdout + ("\n" if stdout and stderr and not stdout.endswith("\n") else "") + stderr
         if p.returncode != 0:
-            raise BridgeError("engram %s exited %d: %s" % (name, p.returncode, redact(out.strip(), hidden)[-300:]))
+            raise CommandFailed("engram %s exited %d: %s" % (name, p.returncode, redact(out.strip(), hidden)[-300:]),
+                                p.returncode, out)
         return out

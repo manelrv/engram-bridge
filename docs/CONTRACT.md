@@ -57,10 +57,10 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 | `engram-bridge target add NAME [--store DIR] --server URL [--token-keychain SERVICE [--token-keychain-account ACCOUNT] \| --token-secret-tool K=V... \| --token-env VAR] [--token-stdin] [--no-configure-store]` | Add a target. `--store` defaults to `~/.engram-NAME` only when omitted; an explicit empty `--store=` is a usage error (exit `2`, nothing written). Unless `--no-configure-store`, first runs `engram cloud config --server URL` against the target store (sanitized environment, no token) and requires its `cloud status` to report exactly one `Server:` line equal to URL; otherwise nothing is saved (exit `3`). `--token-keychain-account` sets the keychain `account` (default `$USER`); it requires `--token-keychain` (exit `2`). `--token-stdin` reads the token from stdin (exactly one line: up to the first line break, which is dropped; it does not wait for EOF and nothing after that line is used), stores it in the Keychain item (`security -i` fed on stdin with `add-generic-password -U`) or the `secret-tool` item (`secret-tool store --label=engram-bridge K V...`, token on stdin) that the other flag names, reads it back to verify, then continues as above. It requires `--token-keychain` or `--token-secret-tool`, cannot be combined with `--token-env`, and refuses an interactive terminal on stdin (the token would be echoed: pipe it; usage error, exit `2`, nothing stored). `--token-secret-tool` with a repeated key (`service=a service=b`) is a usage error (exit `2`, before any helper runs). An empty token, one with a control character, one that `security -i` cannot take unquoted (anything outside letters, digits and `. _ ~ + / = : @ -`, or starting with `-`; also applied to the service and account), a helper failure or a failed read-back is refused with exit `3` and the target is not saved; the message never contains the token or helper output. The target is validated before the secret store is touched, and `--token-stdin` is refused with exit `3` (nothing stored or saved, message names the other target, never the token) when another configured target already references the same Keychain service and account (account default `$USER`) or the same `secret-tool` attribute set, and with exit `3` (nothing stored or saved, message names the item as `keychain:SERVICE` / `secret-tool:K=V,...`, never a token) when that item already exists with a different value (the same value proceeds); the existing item must be provably absent (`security` exit 44, `secret-tool lookup` exit 1 with no output) or readable: a timeout, dismissed prompt, locked store, other exit code or undecodable output is refused the same way (exit `3`, nothing stored or saved). Rotation is manual: update the item with `security` / `secret-tool`, then run `target add` without `--token-stdin`. A later failure (for example the server check) leaves the stored secret in place. The token never appears in argv, stdout, stderr, config or state. |
 | `engram-bridge target remove NAME` | Remove a target from the config (never deletes data). |
 | `engram-bridge list` | Projects per target. |
-| `engram-bridge add PROJECT --target NAME` | Enroll PROJECT in the target store and add it to the target's list. Refused if the source store's cloud has it enrolled, if it already belongs to another target, or if the target's server check fails. |
+| `engram-bridge add PROJECT --target NAME` | Enroll PROJECT in the target store and add it to the target's list. Refused if the source store's cloud has it enrolled, if it already belongs to another target, or if the target's server check fails. After a successful add it reads the main store's project list (the same fail-closed parser as `source`); when the list was read and does not contain PROJECT it adds the note `PROJECT has no memories in the main store yet; engram-bridge will copy it once it has some` (text: a second line; JSON: the optional `warning` string). When the list cannot be read there is no note, and the add never fails because of it. |
 | `engram-bridge remove PROJECT` | Remove PROJECT from its target's list (never deletes data). |
 | `engram-bridge run [--target NAME] [--project P] [--dry-run]` | Bridge the listed projects. Explicitly empty selectors exit `2` before invoking Engram. |
-| `engram-bridge status` | Last result per project. |
+| `engram-bridge status` | Last result per project (`waiting: no memories yet at TIME` for a waiting project). |
 | `engram-bridge doctor` | Environment checks (engram binary/version, stores, servers, tokens, schedule). |
 | `engram-bridge install-schedule [--interval MINUTES]` / `uninstall-schedule` | launchd agent (macOS) or systemd user timer (Linux). |
 | `engram-bridge project [--cwd DIR]` | The Engram project name for DIR (default: current directory), as Engram itself resolves it, plus the target it routes to. |
@@ -102,7 +102,7 @@ Every JSON document has `"contract": 1`.
   {"name": "a", "last_run": {"time": "2026-12-02T10:29:10+01:00", "ok": true, "imported": 0, "updated": 1,
    "skipped": 11, "pending_remirror": false, "error": null}}]}]}
 ```
-`last_run` is `null` when the project never ran.
+`last_run` is `null` when the project never ran. It has the optional boolean `waiting`, present (and `true`) only when the last run found the project without memories in the main store (see `run`).
 
 `run`:
 ```json
@@ -110,6 +110,15 @@ Every JSON document has `"contract": 1`.
   {"target": "personal", "project": "a", "ok": false, "imported": 0, "updated": 0, "skipped": 0,
    "remirrored": false, "pending_remirror": true, "error": "engram sync exited 1: …"}]}
 ```
+
+A project that has no memories in the main store yet is **waiting**, not failed: when the export from the source store
+fails with exit code 1 and the output is exactly the single line `engram: unknown project: <the requested project>`
+(Engram 3.7.2), nothing is imported, synced or remirrored for it and its result is `"ok": true` with zero counts and
+the optional field `"waiting": true` (absent otherwise; the state's `last_run` gets the same field). The exit code is
+not affected, and a pending remirror owed from an earlier run stays owed. Any other export failure (other text, extra
+lines, another project name, another exit code) is a failure as before. The next run that finds memories clears it.
+
+`add` (when the main store lacks the project): `{"contract": 1, "ok": true, "warning": "my-side-project has no memories in the main store yet; engram-bridge will copy it once it has some"}`; `warning` is absent otherwise.
 
 `project`:
 ```json

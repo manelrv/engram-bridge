@@ -301,7 +301,7 @@ class ListAddRemove(Base):
         enroll = [r for r in self.log() if r["argv"][:2] == ["cloud", "enroll"]]
         self.assertEqual([(r["kind"], r["argv"], r["token"]) for r in enroll],
                          [("tA", ["cloud", "enroll", "newp"], "env-token-A")])
-        self.assertEqual([r["token"] for r in self.calls("src")], [None])
+        self.assertEqual([r["token"] for r in self.calls("src")], [None, None])  # status, then the S14 project list
 
     def test_add_refusals_change_nothing(self):
         before = self.load()

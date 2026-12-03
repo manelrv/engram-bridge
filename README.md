@@ -167,6 +167,10 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - A pending remirror is retried on each run until it succeeds.
 - The config and state files are written atomically with mode 0600 (directory 0700). Scheduled unit files never contain tokens.
 
+## Projects without memories yet
+
+A project you route before Engram has saved anything for it is **waiting**, not failed: `add` notes it (`NAME has no memories in the main store yet; engram-bridge will copy it once it has some`), `run` reports `waiting: no memories yet` with exit code 0 (JSON: `"waiting": true`), and the terminal panel and `/engram-route` show it as waiting (`SYNC: OK n/m  k WAITING`). Only Engram's exact answer `engram: unknown project: NAME` counts; any other export error is still a failure.
+
 ## Limitations
 
 - **Deletes are not propagated.** Hard-deleted observations and deleted prompts are not removed from the target. `remove` never deletes data either.

@@ -30,8 +30,11 @@ best = None
 for k in canned:
     if key.startswith(k) and (best is None or len(k) > len(best)):
         best = k
-r = canned.get(best, {"out": "", "rc": 0})
 project = sys.argv[sys.argv.index("--project") + 1] if "--project" in sys.argv[1:-1] else ""
+only = "%s %s@%s" % (kind, sys.argv[1], project)  # a reply for one project, e.g. "src export@notes"
+if project and only in canned:
+    best = only
+r = canned.get(best, {"out": "", "rc": 0})
 if isinstance(r, list):  # a sequence: one reply per call, the last one repeats
     cp = os.path.join(d, "counters.json")
     counters = json.load(open(cp)) if os.path.exists(cp) else {}

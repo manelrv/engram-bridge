@@ -69,6 +69,14 @@ class Setup(Base):
             rc = setup.run(None, ask=ask, secret=secret)
         return rc, out.getvalue(), err.getvalue()
 
+    def test_the_add_current_project_step_shows_the_note(self):
+        self.set("src projects list", "Projects (1):\n  other  1 obs  1 session  0 prompts\n")
+        self.set(".engram-personal cloud status --project notes", status_out(SERVER, False))
+        rc, out, err = self.go(["", "", SERVER, "", "", "y", "n"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("added notes to target personal\nnotes has no memories in the main store yet; "
+                      "engram-bridge will copy it once it has some\n", out)
+
     HAPPY = ["", "", SERVER, "", "", "", "n"]  # defaults, server, default dir/backend, no project, no schedule
 
     def config(self):
@@ -355,3 +363,4 @@ class Entry(Base):
 
     def test_help_lists_setup(self):
         self.assertIn("setup", self.cli("--help")[1])
+

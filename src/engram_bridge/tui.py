@@ -259,7 +259,8 @@ class Model:
     def describe_run(r):
         if not r:
             return "never run"
-        what = "ok, %d new, %d upd, %d skip" % (r["imported"], r["updated"], r["skipped"]) if r["ok"] else \
+        what = "waiting: no memories yet" if r.get("waiting") else \
+            "ok, %d new, %d upd, %d skip" % (r["imported"], r["updated"], r["skipped"]) if r["ok"] else \
             "failed: %s" % (last_line(r["error"]) or "unknown error")
         return clean("%s  %s%s" % (what, r["time"], "  [remirror pending]" if r["pending_remirror"] else ""))
 
@@ -282,7 +283,8 @@ class Model:
         lines = []
         for r in (doc or {}).get("results", []):
             name = "%s/%s" % (r["target"], r["project"])
-            lines.append("%s: %s" % (name, "ok (%d new, %d upd, %d skip)" % (r["imported"], r["updated"], r["skipped"])
+            lines.append("%s: %s" % (name, "waiting (no memories yet)" if r.get("waiting") else
+                                     "ok (%d new, %d upd, %d skip)" % (r["imported"], r["updated"], r["skipped"])
                                      if r["ok"] else "%s: %s" % ("REFUSED" if rc == 3 else "FAILED", last_line(r["error"]))))
         text = clean("; ".join(lines)) or err
         self.refresh()
@@ -301,7 +303,9 @@ class Model:
 
     def add_project(self, target, project):
         rc, doc, err = self.call("add", "--target", target, "--", project)
-        return self._result(rc, doc, err, "added %s to %s" % (project, target))
+        warning = (doc or {}).get("warning")
+        return self._result(rc, doc, err, "added %s to %s%s" % (project, target, "; " + clean(warning)
+                                                                if isinstance(warning, str) else ""))
 
     def remove(self, project):
         rc, doc, err = self.call("remove", "--", project)
@@ -697,8 +701,10 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
     if not run:
         _seg(scr, y, x + 2, "never run", th.attr("idle"))
         return
-    status = "%s %s" % (g["ok"], "ok") if run["ok"] else "%s %s" % (g["fail"], "failed")
-    x = _seg(scr, y, x + 2, status.ljust(10), th.attr("ok" if run["ok"] else "fail"))
+    waiting = run.get("waiting") is True
+    status = "%s waiting" % g["more"] if waiting else "%s %s" % (g["ok"], "ok") if run["ok"] else \
+        "%s %s" % (g["fail"], "failed")
+    x = _seg(scr, y, x + 2, status.ljust(10), th.attr("idle" if waiting else "ok" if run["ok"] else "fail"))
     when = short_time(run["time"])
     end = w - 1 - len(when)  # the time sits at the right edge and is the first thing to go on a narrow screen
     if end < x + 8:
@@ -707,7 +713,9 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
         _seg(scr, y, end, when, th.attr("muted"))
     if run["pending_remirror"]:
         x = _seg(scr, y, x, _fit("%s remirror pending  " % g["warn"], end - x - 1, g["more"]), th.attr("warn"))
-    if run["ok"]:
+    if waiting:
+        detail, role = "no memories yet", "muted"
+    elif run["ok"]:
         detail, role = "%d new, %d upd, %d skip" % (run["imported"], run["updated"], run["skipped"]), "muted"
     else:
         detail, role = clean(last_line(run["error"]) or "unknown error"), "fail"
@@ -720,18 +728,20 @@ class Stats(NamedTuple):
     ok: int
     failed: int
     pending: int
+    waiting: int = 0
 
 
 STAT_LABELS = (("targets", "target"), ("projects routed", "project routed"), ("ok", "ok"), ("failed", "failed"),
-               ("pending remirror", "pending remirror"))
+               ("pending remirror", "pending remirror"), ("waiting", "waiting"))
 
 
 def stats_of(model):
     """Counts from the last-run data the model already holds (never from doctor)."""
     runs = [p["last_run"] for t in model.targets for p in t["projects"]]
     done = [r for r in runs if r]
-    return Stats(len(model.targets), len(runs), sum(1 for r in done if r["ok"]),
-                 sum(1 for r in done if not r["ok"]), sum(1 for r in done if r["pending_remirror"]))
+    waiting = [r for r in done if r.get("waiting")]
+    return Stats(len(model.targets), len(runs), sum(1 for r in done if r["ok"]) - len(waiting),
+                 sum(1 for r in done if not r["ok"]), sum(1 for r in done if r["pending_remirror"]), len(waiting))
 
 
 def stat_lines(stats):
@@ -749,7 +759,8 @@ def sync_parts(stats, error):
         return [("SYNC: ERROR", "error")]
     parts = [("SYNC: %d FAILED" % stats.failed, "fail")] if stats.failed else \
         [("SYNC: OK %d/%d" % (stats.ok, stats.projects), "ok")]
-    return parts + ([("%d PENDING" % stats.pending, "warn")] if stats.pending else [])
+    return parts + ([("%d PENDING" % stats.pending, "warn")] if stats.pending else []) + \
+        ([("%d WAITING" % stats.waiting, "idle")] if stats.waiting else [])
 
 
 def _parts(scr, y, x, parts, attr):
