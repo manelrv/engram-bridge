@@ -1223,6 +1223,7 @@ def screen_text(data, rows, cols):
     """Minimal terminal emulation of what curses writes (cursor moves, clears, text): the visible screen lines."""
     grid = [[" "] * cols for _ in range(rows)]
     r = c = 0
+    last = " "  # the last printed character, for REP
     text = data.decode("utf-8", "replace")
     pos = 0
     token = re.compile(r"\x1b\[([?0-9;]*)([A-Za-z@`])|\x1b[()][0-9A-Za-z]|\x1b[=>]")
@@ -1238,6 +1239,20 @@ def screen_text(data, rows, cols):
                 r, c = (nums[0] or 1) - 1 if nums else 0, (nums[1] or 1) - 1 if len(nums) > 1 else 0
             elif final == "G":
                 c = (nums[0] or 1) - 1 if nums else 0
+            elif final == "d":  # VPA: newer ncurses moves rows with it
+                r = (nums[0] or 1) - 1 if nums else 0
+            elif final in "ABCD":
+                n = (nums[0] or 1) if nums else 1
+                r, c = {"A": (r - n, c), "B": (r + n, c), "C": (r, c + n), "D": (r, c - n)}[final]
+                r, c = max(0, min(rows - 1, r)), max(0, c)
+            elif final == "X":  # ECH: erase n characters from the cursor
+                for x in range(c, min(cols, c + ((nums[0] or 1) if nums else 1))):
+                    grid[r][x] = " "
+            elif final == "b":  # REP: repeat the last printed character
+                for _ in range((nums[0] or 1) if nums else 1):
+                    if c < cols:
+                        grid[r][c] = last
+                    c += 1
             elif final == "J" and nums[:1] in ([], [0], [2]):
                 if nums[:1] == [2]:
                     grid = [[" "] * cols for _ in range(rows)]
@@ -1252,7 +1267,7 @@ def screen_text(data, rows, cols):
         elif ch == "\n":
             r = min(rows - 1, r + 1)
         elif ch >= " " and r < rows and c < cols:
-            grid[r][c] = ch
+            grid[r][c] = last = ch
             c += 1
     return ["".join(line).rstrip() for line in grid]
 
