@@ -16,8 +16,8 @@ Approach, per listed project:
 
 It refuses to bridge a project that the source store already replicates to its own cloud, and it never lets one target's token reach another store.
 
-One fragility: a few fields only exist in human-readable output (`Server:` and `Project enrollment:` from `engram cloud status`, the `N imported, M updated, K skipped` line from `engram import`, and `engram version`). The tool pins Engram `>=3.7,<4` and fails closed on anything it does not recognize, but parsing text is brittle for both sides.
+One fragility: a few fields only exist in human-readable output (`Server:` and `Project enrollment:` from `engram cloud status`, the `N imported, M updated, K skipped` line from `engram import`, the project table from `engram projects list`, the `unknown project` error from `engram export`, and `engram version`). The tool pins Engram `>=3.7,<4` and fails closed on anything it does not recognize, but parsing text is brittle for both sides.
 
-Question: would a machine-readable `--json` output for `engram cloud status`, `engram import` and `engram version` be welcome? External tools could then stop parsing text, and you would be free to reword messages. I'm happy to contribute a PR if that sounds reasonable; tell me the shape you would prefer.
+Question: would a machine-readable `--json` output for `engram cloud status`, `engram import`, `engram projects list`, `engram export` errors and `engram version` be welcome? External tools could then stop parsing text, and you would be free to reword messages. I'm happy to contribute a PR if that sounds reasonable; tell me the shape you would prefer.
 
 Thanks again!
