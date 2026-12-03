@@ -875,13 +875,17 @@ class Look(ModelBase):
         m.main, m.main_error = (self.MAIN if main is None and error is None else main), error
         return m
 
-    def test_main_cloud_section_sits_after_the_targets_and_before_the_actions(self):
+    def test_actions_follow_the_targets_directly_and_the_main_cloud_comes_last(self):
         lines = self.frame(self.uni(), rows=40, cols=100, model=self.main_model()).lines()
         text = "\n".join(lines)
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
+        a = next(i for i, l in enumerate(lines) if l.startswith("Actions"))
         self.assertIn("managed by Engram \u2022 engram cloud enroll", lines[h])
-        self.assertLess(next(i for i, l in enumerate(lines) if "owing" in l), h)
-        self.assertLess(h, next(i for i, l in enumerate(lines) if l.startswith("Actions")))
+        self.assertLess(next(i for i, l in enumerate(lines) if "owing" in l), a)
+        self.assertLess(a, h)
+        between = lines[next(i for i, l in enumerate(lines) if l.startswith("Targets")) + 1:a]
+        self.assertEqual(len([l for l in between if l.strip()]), len(between))  # no gap: only Targets rows
+        self.assertFalse(any("Main cloud" in l or "m-one" in l for l in between))
         for n in ("m-one", "m-two", "m-three"):
             self.assertRegex(text, r"(?m)^  \u25c7 %s$" % n)
         self.assertRegex(text, r"(?m)^  \? m-odd +enrollment unknown$")
@@ -905,15 +909,15 @@ class Look(ModelBase):
         lines = self.frame(self.uni(), rows=40, cols=100, model=self.main_model(many)).lines()
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
         shown = [l for l in lines[h + 1:] if l.startswith("  \u25c7 ")]
-        more = [l for l in lines if l.startswith("  \u2026 ")]
+        more = [l for l in lines if l.startswith("  \u2026and ")]
         self.assertTrue(0 < len(shown) < 30)
-        self.assertEqual(more, ["  \u2026 %d more" % (30 - len(shown))])
+        self.assertEqual(more, ["  \u2026and %d more \u2022 c: view all" % (30 - len(shown))])
         self.assertIn("7 local-only (not in any cloud)", lines)
         self.assertEqual(sum(1 for l in lines if l.startswith("Actions")), 1)
 
     def test_compact_one_liner_when_there_is_no_room_for_the_list(self):
         lines = self.frame(self.uni(), rows=16, cols=80, model=self.main_model()).lines()
-        self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only", lines)
+        self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only \u2022 c: view", lines)
         self.assertFalse(any("m-one" in l for l in lines))
         self.assertEqual(sum(1 for l in lines if l.startswith("Actions")), 1)
         for name in ("alpha", "ok-one", "broken", "owing"):
@@ -930,7 +934,8 @@ class Look(ModelBase):
 
     def test_nothing_is_drawn_before_the_main_cloud_is_loaded(self):
         text = "\n".join(self.frame(self.uni(), rows=40, cols=100).lines())
-        self.assertNotIn("Main cloud", text)
+        self.assertNotIn("managed by Engram", text)  # ("Main cloud" is also an Actions item)
+        self.assertNotIn("local-only", text)
         self.assertNotIn("main cloud", text)
 
     def test_control_characters_in_main_names_never_reach_the_screen(self):
@@ -958,8 +963,116 @@ class Look(ModelBase):
     def test_main_cloud_is_one_line_at_80x24(self):
         scr = self.drive([ord("q")], model=self.main_model(), rows=24, cols=80)
         lines = [line.strip() for line in scr.frames[0]]
-        self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only", lines)
+        self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only \u2022 c: view", lines)
         self.assertFalse(any("\u25c7 m-one" in line for line in lines))
+
+    # --- S11.4: preview of 5, `c` panel, one row budget ---
+    def enrolled(self, n, unknown=()):
+        return dict(self.MAIN, enrolled=["e%02d" % i for i in range(n)], unknown=list(unknown))
+
+    def test_preview_lists_five_then_and_n_more_then_the_local_only_line(self):
+        lines = self.frame(self.uni(), rows=60, cols=100, model=self.main_model(self.enrolled(20))).lines()
+        h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
+        self.assertEqual(lines[h + 1:h + 8], ["  \u25c7 e%02d" % i for i in range(5)] +
+                         ["  \u2026and 15 more \u2022 c: view all", "7 local-only (not in any cloud)"])
+        self.assertFalse(any("e05" in l for l in lines))
+
+    def test_five_or_fewer_have_no_more_line_and_six_have_one(self):
+        five = self.frame(self.uni(), rows=60, cols=100, model=self.main_model(self.enrolled(5))).lines()
+        self.assertFalse(any("more" in l and "view all" in l for l in five))
+        self.assertIn("  \u25c7 e04", five)
+        six = self.frame(self.uni(), rows=60, cols=100, model=self.main_model(self.enrolled(6))).lines()
+        self.assertIn("  \u2026and 1 more \u2022 c: view all", six)
+
+    def test_unknown_ones_keep_the_question_mark_in_the_preview_and_stay_dimmed(self):
+        look = tui.Look(tui.Theme(fake_curses(256)), tui.UNICODE)
+        scr = self.frame(look, rows=60, cols=100, model=self.main_model(self.enrolled(2, ["odd"])))
+        self.assertRegex("\n".join(scr.lines()), r"(?m)^  \? odd +enrollment unknown$")
+        self.assertEqual(scr.attr_of("odd"), look.theme.attr("muted"))
+
+    def test_ascii_more_line(self):
+        look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        lines = self.frame(look, rows=60, cols=100, model=self.main_model(self.enrolled(9))).lines()
+        self.assertIn("  ...and 4 more | c: view all", lines)
+        self.assertTrue(all(ord(c) < 128 for l in lines for c in l))
+
+    def test_row_budget_helper_is_the_one_source_for_layout_and_drawing(self):
+        for n in (0, 1, 5, 6, 20):
+            want = tui.main_plan(n).want
+            self.assertEqual(want, 2 + min(n, 5) + (1 if n > 5 else 0))
+            for rows in range(1, want + 3):
+                plan = tui.main_plan(n, rows)
+                self.assertEqual(plan.want, want)
+                m = self.main_model(self.enrolled(n))
+                scr = FakeScreen(rows + 1, 60)
+                tui._draw_main(scr, self.uni(), m, 0, rows, 59)
+                drawn = [l for l in scr.lines() if l]
+                self.assertEqual(scr.lines()[rows:], [""], (n, rows))  # never past its rows
+                if plan.shown is None:
+                    self.assertEqual(len(drawn), 1, (n, rows))
+                    self.assertTrue(drawn[0].startswith("Main cloud (Engram)"), drawn)
+                else:
+                    self.assertLessEqual(plan.shown, min(n, 5))
+                    self.assertEqual(len(drawn), 2 + plan.shown + (1 if plan.shown < n else 0), (n, rows))
+                    self.assertTrue(drawn[-1].endswith("local-only (not in any cloud)"), drawn)
+                if rows >= want:
+                    self.assertEqual(plan.shown, min(n, 5))
+        for h in (24, 30, 40, 60):
+            lay = tui._layout(h, 100, self.uni(), tui.Stats(1, 4, 2, 1, 1), 5, tui.main_want(self.main_model()))
+            self.assertLessEqual(lay.m_rows, tui.main_want(self.main_model()))
+
+    def panel(self, keys, model, rows=24, cols=80):
+        return self.drive(keys, model=model, rows=rows, cols=cols)
+
+    def test_c_opens_a_bordered_read_only_panel_listing_everything(self):
+        m = self.main_model(self.enrolled(20, ["odd"]))
+        scr = self.panel([ord("c"), ord("q"), ord("q")], m, rows=40, cols=100)
+        text = "\n".join(scr.frames[1])
+        self.assertTrue(scr.frames[1][1].lstrip().startswith("\u256d\u2500 Main cloud \u2500"), scr.frames[1][1])
+        for i in range(20):
+            self.assertIn("\u25c7 e%02d" % i, text)
+        self.assertRegex(text, r"(?m)^ *\u2502 +\? odd +enrollment unknown")
+        self.assertIn("7 local-only (not in any cloud)", text)
+        self.assertIn("managed by Engram", text)
+        self.assertIn("j/k: scroll", "\n".join(scr.frames[1]))
+        self.assertIn("Targets", "\n".join(scr.frames[2]))  # q closed the panel: back on the dashboard
+
+    def test_the_panel_scrolls_with_j_and_k_and_closes_with_esc_or_q(self):
+        m = self.main_model(self.enrolled(30))
+        for close in (ord("q"), 27):
+            scr = self.panel([ord("c"), ord("j"), ord("j"), ord("k"), close, ord("q")], m)
+            f = scr.frames
+            self.assertIn("e00", "\n".join(f[1]))
+            self.assertNotIn("e29", "\n".join(f[1]))
+            self.assertIn("managed by Engram", "\n".join(f[1]))
+            self.assertNotIn("managed by Engram", "\n".join(f[2]))  # j scrolled one line
+            self.assertNotIn("managed by Engram", "\n".join(f[3]))  # j, j: two lines down (the blank one is next)
+            self.assertNotIn("managed by Engram", "\n".join(f[4]))  # k: one line down
+            self.assertNotEqual(f[3], f[4])
+            self.assertIn("Targets", "\n".join(f[5]))  # closed: back on the dashboard
+            self.assertNotIn("Main cloud \u2500", "\n".join(f[5]))
+
+    def test_the_panel_uses_the_loaded_data_and_never_calls_engram(self):
+        m = self.main_model()
+        with mock.patch.object(tui.Model, "call", side_effect=AssertionError("I/O")):
+            scr = FakeScreen(24, 80, [ord("c"), ord("q"), ord("q")])
+            with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE), \
+                    mock.patch.object(tui.Model, "refresh_main"):
+                tui._loop(scr, fake_curses(0, has_colors=False), m)
+        self.assertIn("m-one", "\n".join(scr.frames[1]))
+
+    def test_the_panel_shows_the_same_unavailable_line_when_not_loaded_or_failed(self):
+        for model, reason in ((self.model(), "not loaded"), (self.main_model(error="boom"), "boom")):
+            scr = self.panel([ord("c"), ord("q"), ord("q")], model)
+            self.assertIn("main cloud: unavailable (%s)" % reason, "\n".join(scr.frames[1]))
+
+    def test_main_cloud_is_an_actions_item_before_doctor_and_enter_opens_the_panel(self):
+        names = [label for label, _ in tui.ACTIONS]
+        self.assertEqual(tui.ACTIONS[names.index("Main cloud")], ("Main cloud", "c"))
+        self.assertEqual(names.index("Main cloud") + 1, names.index("Doctor"))
+        index = names.index("Main cloud")
+        scr = self.panel([9] + [ord("j")] * index + [10, ord("q"), ord("q")], self.main_model(), rows=40, cols=100)
+        self.assertTrue(scr.frames[index + 2][1].lstrip().startswith("\u256d\u2500 Main cloud"))
 
     def test_unicode_check_covers_the_lock_glyph(self):
         self.assertIs(tui.glyphs("ascii"), tui.ASCII)
@@ -968,16 +1081,16 @@ class Look(ModelBase):
     def test_scrolling_actions_menu_says_where_the_cursor_is_and_reaches_quit(self):
         m = self.main_model()
         top = self.frame(self.uni(), rows=40, cols=100, model=m)
-        self.assertEqual(len(tui.ACTIONS), 11)
+        self.assertEqual(len(tui.ACTIONS), 12)
         lines = top.lines()
-        self.assertTrue(any(l.startswith("Actions") and "1/11" in l for l in lines))
+        self.assertTrue(any(l.startswith("Actions") and "1/12" in l for l in lines))
         self.assertFalse(any(l.startswith("  Quit") for l in lines))
 
     def test_every_action_is_reachable_with_the_section_and_enter_on_quit_exits(self):
-        keys = [9] + [ord("j")] * 10 + [10]  # focus the menu, move to Quit, Enter
+        keys = [9] + [ord("j")] * 11 + [10]  # focus the menu, move to Quit, Enter
         scr = self.drive(keys, model=self.main_model(), rows=40, cols=100)
         last = scr.frames[-1]
-        self.assertTrue(any("Actions" in l and "11/11" in l for l in last))
+        self.assertTrue(any("Actions" in l and "12/12" in l for l in last))
         self.assertTrue(any(l.startswith("  \u25b8 Quit") for l in last))
         self.assertFalse(scr.keys)  # the loop ended on Enter: nothing was left unread
 
@@ -999,14 +1112,14 @@ class Look(ModelBase):
         keys = [ord("j"), 9, ord("j"), ord("j"), 9, ord("k"), ord("q")]
         scr = self.drive(keys, colours=256)
         self.assertEqual([self.cursors(f) for f in scr.frames],
-                         [(3, 9), (4, 9), (4, 9), (4, 10), (4, 11), (4, 11), (3, 11)])
+                         [(3, 8), (4, 8), (4, 8), (4, 9), (4, 10), (4, 10), (3, 10)])
         th = tui.Theme(fake_curses(256))
         focused = lambda i, which: scr.cell_frames[i][(self.cursors(scr.frames[i])[which], 2)][1]
         self.assertEqual((focused(1, 0), focused(1, 1)), (th.attr("selected"), th.attr("muted")))  # Targets focus
         self.assertEqual((focused(3, 0), focused(3, 1)), (th.attr("muted"), th.attr("selected")))  # Actions focus
         self.assertEqual((focused(5, 0), focused(5, 1)), (th.attr("selected"), th.attr("muted")))  # back
         scr = self.drive([curses.KEY_BTAB, ord("j"), ord("q")])  # Shift-Tab switches too
-        self.assertEqual([self.cursors(f) for f in scr.frames], [(3, 9), (3, 9), (3, 10)])
+        self.assertEqual([self.cursors(f) for f in scr.frames], [(3, 8), (3, 8), (3, 9)])
 
     def test_enter_on_an_action_runs_the_same_code_path_as_its_letter_key(self):
         letters = {key: [ord(key), ord("q")] for _, key in tui.ACTIONS}
@@ -1027,8 +1140,8 @@ class Look(ModelBase):
             self.assertEqual(calls[0][0][0], ord(key), label)
 
     def test_enter_on_quit_quits_and_enter_on_sync_selected_syncs_the_row(self):
-        scr = self.drive([9] + [ord("j")] * 10 + [10])  # Quit is the last item: the loop ends without a q
-        self.assertEqual(len(scr.frames), 12)
+        scr = self.drive([9] + [ord("j")] * 11 + [10])  # Quit is the last item: the loop ends without a q
+        self.assertEqual(len(scr.frames), 13)
         m = self.model()
         with mock.patch.object(m, "sync", return_value=(True, "synced")) as sync:
             scr = self.drive([ord("j"), ord("j"), 9, 10, ord("q")], model=m)
@@ -1041,11 +1154,11 @@ class Look(ModelBase):
             scr = self.drive([ord("j"), 10, 10, ord("q")], model=m, colours=256)
         before, after = scr.frames[1], scr.frames[2]
         self.assertTrue(next(l for l in before if l.startswith("  Actions")).rstrip().endswith("alpha/ok-one"))
-        self.assertEqual(self.cursors(before), (4, 9))
+        self.assertEqual(self.cursors(before), (4, 8))
         th = tui.Theme(fake_curses(256))
         self.assertEqual(scr.cell_frames[1][(4, 2)][1], th.attr("selected"))   # Targets focus
         self.assertEqual(scr.cell_frames[2][(4, 2)][1], th.attr("muted"))      # Enter moved it to Actions
-        self.assertEqual(scr.cell_frames[2][(9, 2)][1], th.attr("selected"))
+        self.assertEqual(scr.cell_frames[2][(8, 2)][1], th.attr("selected"))
         sync.assert_called_once_with("alpha", "ok-one")  # the second Enter ran the first action on that project
 
     def test_letter_keys_work_whichever_section_has_focus(self):

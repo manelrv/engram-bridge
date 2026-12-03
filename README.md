@@ -94,6 +94,7 @@ Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log 
 | `r` | remove the selected project from its target (asks to confirm; no data is deleted) |
 | `m` | move the selected project to another target (remove + add; restored if the add is refused) |
 | `t` | add a target: name, store, server, Keychain service (macOS) or `secret-tool` attributes (Linux) and a masked token, stored with `--token-stdin` |
+| `c` | Main cloud: a read-only panel listing every enrolled project of the main store (`◇`), unknown ones (`?`) and the local-only count (`j`/`k` scroll, `Esc`/`q` close); uses the data already loaded, never calls Engram |
 | `d` | doctor checks |
 | `l` | tail of the scheduled-run log (launchd log file on macOS, user journal on Linux) |
 | `g` | refresh (also re-reads the Main cloud section) |
@@ -107,7 +108,7 @@ The look is the Rosé Pine palette of the Engram and Gentle AI terminal tools. O
 
 The banner and the stats card need 36 rows and 60 columns. On a smaller terminal (80x24 included) the header is one line (`⇄ engram-bridge  SYNC: OK n/m` and the config path) and the stats sit inline on the **Targets** heading, so the targets list and the menu stay visible; the Targets list scrolls (`n/m` shows the cursor position) and the menu is hidden only when there is no room left for it.
 
-Projects you route are never picked from a list: you add the current directory's project or type a name. Under the targets, a dimmed, read-only **Main cloud** section shows the main store's projects that are enrolled in Engram's own cloud (`◇`, `#` in ASCII; `?` when unknown) and how many are local-only. They are managed by Engram (`engram cloud enroll`), not by engram-bridge; the section is read with `engram-bridge source` at startup and on `g`, and is never selectable. On small terminals it is the one line `Main cloud (Engram): n enrolled • m local-only`.
+Projects you route are never picked from a list: you add the current directory's project or type a name. Under the Targets and the Actions menu, a dimmed, read-only **Main cloud** section previews up to 5 of the main store's projects that are enrolled in Engram's own cloud (`◇`, `#` in ASCII; `?` when unknown), then `…and n more • c: view all`, and how many are local-only; `c` opens the full list. They are managed by Engram (`engram cloud enroll`), not by engram-bridge; the section is read with `engram-bridge source` at startup and on `g`, and is never selectable. On small terminals it is the one line `Main cloud (Engram): n enrolled • m local-only • c: view`.
 
 ## Gentle Shell
 

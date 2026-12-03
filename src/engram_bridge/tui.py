@@ -381,7 +381,7 @@ class Model:
 HELP_ITEMS = ("j/k: navigate", "tab: focus", "enter: select", "s: sync", "S: sync all", "q: quit")
 # The Actions menu: label and the letter key it runs (Enter runs the same code path as the letter).
 ACTIONS = (("Sync selected", "s"), ("Sync all", "S"), ("Add current dir project", "a"), ("Add typed project", "A"),
-           ("Remove", "r"), ("Move", "m"), ("Add target", "t"), ("Doctor", "d"), ("Log", "l"), ("Refresh", "g"),
+           ("Remove", "r"), ("Move", "m"), ("Add target", "t"), ("Main cloud", "c"), ("Doctor", "d"), ("Log", "l"), ("Refresh", "g"),
            ("Quit", "q"))
 MENU_FLOOR = 6  # rows the Actions menu keeps when the Main cloud list asks for room
 FULL_ROWS, FULL_COLS = 38, 73  # the banner and the stats card need this room; below it the header is one line
@@ -584,9 +584,22 @@ def _check_line(look, line):
     return None
 
 
-def _show(scr, curses, title, lines, checks=False):
+def main_lines(look, model):
+    """The lines of the `c` panel: every enrolled and unknown project of the loaded Main cloud view and the
+    local-only count, or the same unavailable line the dashboard shows."""
+    if model.main_error or model.main is None:
+        return ["main cloud: unavailable (%s)" % (clean(model.main_error) if model.main_error else "not loaded")]
+    main, g = model.main, look.g
+    return (["managed by Engram%sengram cloud enroll" % g["sep"], ""]
+            + ["%s %s" % (g["lock"], clean(n)) for n in main["enrolled"]]
+            + ["? %s  enrollment unknown" % clean(n) for n in main["unknown"]]
+            + ["", "%d local-only (not in any cloud)" % main["local_only"]])
+
+
+def _show(scr, curses, title, lines, checks=False, at_end=True):
+    """A bordered, scrollable, read-only panel: it opens on the last lines (a log) or, with `at_end=False`, the first."""
     look = _look(curses)
-    top = max(0, len(lines) - (scr.getmaxyx()[0] - 2))
+    top = max(0, len(lines) - (scr.getmaxyx()[0] - 2)) if at_end else 0
     while True:
         h, w = scr.getmaxyx()
         scr.erase()
@@ -759,13 +772,39 @@ def banner_height(look):
     return len(look.g["banner"]) + 6  # border, status row, blank, letters, blank, tagline, border
 
 
+MAIN_PREVIEW = 5  # projects the dashboard lists; the `c` panel lists them all
+MAIN_CHROME = 2  # the heading and the local-only line
+MAIN_MIN = 4  # a block with fewer rows than this is the one-line summary
+
+
+class MainPlan(NamedTuple):
+    want: int  # rows the block would like: chrome + the preview + the "…and n more" line when something is left out
+    shown: int | None  # projects listed in the rows given (None: only the one-line summary fits)
+    hidden: int  # projects not listed in those rows (they get the "…and n more" line when `shown` is not None)
+
+
+def main_plan(n, rows=None):
+    """The one place that sizes the Main cloud block for `n` listed projects (enrolled + unknown). `_layout` asks for
+    `.want` (no `rows`); `_draw_main` asks how the `rows` it was given are used. When the list is cut, the "…and n
+    more" line takes one of the rows."""
+    preview = min(n, MAIN_PREVIEW)
+    want = MAIN_CHROME + preview + (1 if n > MAIN_PREVIEW else 0)
+    if rows is None or rows >= want:
+        shown = preview
+    elif rows < MAIN_MIN:
+        shown = None
+    else:
+        shown = rows - MAIN_CHROME - 1
+    return MainPlan(want, shown, n - (shown or 0))
+
+
 def main_want(model):
-    """The rows the Main cloud block would like: heading, one per project, the local-only line; 0 = no block."""
+    """The rows the Main cloud block would like; an error is one line, 0 = no block."""
     if model.main_error:
         return 1
     if model.main is None:
         return 0
-    return 2 + len(model.main["enrolled"]) + len(model.main["unknown"])
+    return main_plan(len(model.main["enrolled"]) + len(model.main["unknown"])).want
 
 
 def _layout(h, w, look, stats, count, want=0):
@@ -800,18 +839,18 @@ def _draw_main(scr, look, model, y, rows, width):
     main = model.main
     listed = [(g["lock"], n, "") for n in main["enrolled"]] + [("?", n, "  enrollment unknown") for n in main["unknown"]]
     local = "%d local-only (not in any cloud)" % main["local_only"]
-    if rows < 2 + len(listed) and rows < 4:  # no room for a useful list
-        _seg(scr, y, 0, _fit("Main cloud (Engram): %d enrolled%s%d local-only" % (len(main["enrolled"]), g["sep"],
-                                                                                 main["local_only"]), width, g["more"]),
-             muted)
+    plan = main_plan(len(listed), rows)
+    if plan.shown is None:  # no room for a useful list
+        _seg(scr, y, 0, _fit("Main cloud (Engram): %d enrolled%s%d local-only%sc: view" % (
+            len(main["enrolled"]), g["sep"], main["local_only"], g["sep"]), width, g["more"]), muted)
         return
     x = _seg(scr, y, 0, "Main cloud", th.attr("section"))
     _seg(scr, y, x + 2, "managed by Engram%sengram cloud enroll" % g["sep"], muted)
-    shown = listed if rows >= 2 + len(listed) else listed[:rows - 3]
-    for i, (mark, name, note) in enumerate(shown):
+    for i, (mark, name, note) in enumerate(listed[:plan.shown]):
         _seg(scr, y + 1 + i, 0, _fit("  %s %s%s" % (mark, clean(name), note), width, g["more"]), muted)
-    if len(shown) < len(listed):
-        _seg(scr, y + 1 + len(shown), 0, "  %s %d more" % (g["more"], len(listed) - len(shown)), muted)
+    if plan.hidden:
+        _seg(scr, y + 1 + plan.shown, 0, _fit("  %sand %d more%sc: view all" % (g["more"], plan.hidden, g["sep"]),
+                                              width, g["more"]), muted)
     _seg(scr, y + rows - 1, 0, local, muted)
 
 
@@ -915,9 +954,6 @@ def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
     for i, row in enumerate(rows[first:first + lay.t_rows]):
         _draw_row(scr, look, row, y + 1 + i, first + i == cursor, name_width, focus == "targets")
     y += 1 + lay.t_rows
-    if lay.m_rows:
-        _draw_main(scr, look, model, y, lay.m_rows, width)
-        y += lay.m_rows
     if lay.a_rows:
         x = _seg(scr, y, 0, "Actions", th.attr("section"))
         if rows:
@@ -930,6 +966,9 @@ def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
         label_w = max(len(label) for label, _ in ACTIONS)
         for i, item in enumerate(ACTIONS[first:first + lay.a_rows]):
             _draw_action(scr, look, y + 1 + i, item, first + i == acur, focus == "actions", label_w)
+        y += 1 + lay.a_rows
+    if lay.m_rows:  # last: the Actions menu stays next to the Targets
+        _draw_main(scr, look, model, y, lay.m_rows, width)
     _seg(scr, h - 2 - len(footer), 0, g["rule"] * (w - 1), th.attr("border"))
     _status(scr, look, tone, message)
     _draw_footer(scr, look, footer, h - len(footer))
@@ -969,6 +1008,9 @@ def _act(scr, curses, model, key, row):
         model.refresh()
         model.refresh_main()
         return "refreshed", "info"
+    if key == ord("c"):  # the data is already loaded (startup / g): nothing is read here
+        _show(scr, curses, "Main cloud", main_lines(look, model), at_end=False)
+        return None
     if key == ord("d"):
         _status(scr, look, "warn", "running doctor...")
         scr.refresh()
