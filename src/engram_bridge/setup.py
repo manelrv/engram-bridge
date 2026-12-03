@@ -1,0 +1,142 @@
+"""`engram-bridge setup`: a guided first run. Plain line prompts; every write goes through the same command
+functions the CLI uses (init, target add --token-stdin, add, install-schedule), so their guards all apply."""
+import argparse
+import contextlib
+import getpass
+import io
+import json
+import os
+import sys
+
+from . import cli, schedule
+from . import config as cfgmod
+from .errors import BridgeError, ConfigError, SafetyError
+
+
+class _Abort(Exception):
+    pass
+
+
+def _exit_code(ex):
+    return 3 if isinstance(ex, SafetyError) else 2 if isinstance(ex, ConfigError) else 1
+
+
+def _ns(config, **kw):
+    return argparse.Namespace(config=config, json=False, **kw)
+
+
+def run(config=None, ask=input, secret=getpass.getpass):
+    """Run the wizard; returns the exit code. `ask(prompt)` and `secret(prompt)` read a line (the second one hidden)."""
+    out = cli.Out(False)
+    done = []
+
+    def line(prompt, default=None):
+        try:
+            text = ask("%s%s: " % (prompt, " [%s]" % default if default else "")).strip()
+        except (EOFError, KeyboardInterrupt):
+            raise _Abort()
+        return text or default or ""
+
+    def yes(prompt, default):
+        while True:
+            answer = line("%s [%s]" % (prompt, "Y/n" if default else "y/N")).lower()
+            if not answer:
+                return default
+            if answer in ("y", "yes", "n", "no"):
+                return answer[0] == "y"
+
+    try:
+        return _steps(config, out, done, line, yes, secret)
+    except _Abort:
+        print("\naborted. %s" % ("Done so far: %s. Nothing else was changed." % "; ".join(done) if done
+                                 else "Nothing was changed."), file=sys.stderr)
+        return 1
+    except BridgeError as ex:
+        print("error: %s" % ex, file=sys.stderr)
+        print("Done so far: %s." % "; ".join(done) if done else "Nothing was changed.", file=sys.stderr)
+        return _exit_code(ex)
+
+
+def _steps(config, out, done, line, yes, secret):
+    path = cfgmod.config_path(config)
+    print("engram-bridge setup: press Enter to accept the value in [brackets]; Ctrl-C aborts.\n")
+    if os.path.exists(path):
+        cfgmod.load(path)
+        print("1. main store: config already exists at %s; skipping init." % path)
+    else:
+        default = os.environ.get("ENGRAM_DATA_DIR") or "~/.engram"
+        while True:
+            store = line("1. main Engram store (the one `engram` writes to)", default)
+            if os.path.isfile(os.path.join(os.path.expanduser(store), "engram.db")):
+                break
+            print("   %s is not an initialized Engram store (no engram.db). Run `engram` once so it creates it, "
+                  "or enter another directory." % store)
+        cli.cmd_init(_ns(config, source=store), out)
+        done.append("config created at %s (main store %s)" % (path, store))
+
+    name = line("2. target name", "personal")
+    server = ""
+    while not server:
+        server = line("   server URL (https://...)")
+    store = line("   store directory for this target", "~/.engram-%s" % name)
+    mac = schedule.platform() == "darwin"
+    backend = line("3. keep the token in the %s (or `none` for a tokenless localhost server)"
+                   % ("macOS Keychain" if mac else "Secret Service (secret-tool)"), "keychain" if mac else "secret-tool")
+    while backend not in ("none", "keychain" if mac else "secret-tool"):
+        backend = line("   answer %s or none" % ("keychain" if mac else "secret-tool"))
+    args = _ns(config, name=name, store=store, server=server, token_keychain=None, token_keychain_account=None,
+               token_secret_tool=None, token_env=None, token_stdin=False, no_configure_store=False)
+    token = None
+    if backend != "none":
+        if mac:
+            args.token_keychain = "engram-bridge/%s" % name
+        else:
+            args.token_secret_tool = ["service=engram-bridge", "target=%s" % name]
+        args.token_stdin = True
+        try:
+            token = secret("   token (hidden): ")
+        except (EOFError, KeyboardInterrupt):
+            raise _Abort()
+    real_stdin = sys.stdin
+    try:
+        if token is not None:  # the existing `--token-stdin` path reads one line from a piped stdin
+            sys.stdin = io.StringIO(token + "\n")
+        cli.cmd_target_add(args, out)
+    finally:
+        sys.stdin = real_stdin
+        token = None
+    done.append("target %s added (token stored in %s)" % (name, "the Keychain" if args.token_keychain
+                                                          else "secret-tool" if args.token_secret_tool else "none"))
+
+    print("\n4. checks:")
+    cli.cmd_doctor(_ns(config), out)
+
+    failed = False
+    if yes("\n5. add the current directory's project to %s?" % name, False):
+        failed |= not _add_current_project(config, name, done)
+    if yes("   install the schedule (every %d min)?" % schedule.DEFAULT_INTERVAL, True):
+        try:
+            cli.cmd_install_schedule(_ns(config, interval=schedule.DEFAULT_INTERVAL, dry_run=False), out)
+            done.append("schedule installed")
+        except BridgeError as ex:
+            print("error: schedule not installed: %s" % ex, file=sys.stderr)
+            failed = True
+
+    print("\n6. summary:\n  - %s" % "\n  - ".join(done))
+    print("next: `engram-bridge tui` for the dashboard, `/engram-route` in Gentle Shell, "
+          "`engram-bridge add PROJECT --target %s` to route more projects." % name)
+    return 1 if failed else 0
+
+
+def _add_current_project(config, target, done):
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            cli.cmd_project(_ns(config, cwd=None), cli.Out(True))
+        project = json.loads(buf.getvalue())["project"]
+        cli.cmd_add(_ns(config, project=project, target=target), cli.Out(False))
+    except BridgeError as ex:
+        print("error: project not added: %s" % ex, file=sys.stderr)
+        return False
+    done.append("project %s routed to %s" % (project, target))
+    return True

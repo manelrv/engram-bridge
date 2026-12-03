@@ -95,6 +95,7 @@ def build_parser():
     c.add_argument("--lines", type=_log_lines, default=LOG_LINES_DEFAULT, metavar="N",
                    help="number of lines (1-%d, default %d)" % (LOG_LINES_MAX, LOG_LINES_DEFAULT))
     cmd("source", "the main (source) store's projects and cloud enrollment (read-only; managed by Engram, not by engram-bridge)")
+    cmd("setup", "guided first run: main store, target, token, checks, schedule (human use; not part of the JSON contract)")
     cmd("tui", "interactive panel: targets, projects, last runs, sync, doctor (human use; not part of the JSON contract)")
     cmd("version", "tool version and supported Engram range")
     return p
@@ -443,11 +444,25 @@ def cmd_source(args, out):
     return 0
 
 
-def cmd_tui(args, out):
+def _need_tty(args, name):
     if args.json:
-        raise ConfigError("tui is interactive and does not support --json")
+        raise ConfigError("%s is interactive and does not support --json" % name)
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise ConfigError("tui needs an interactive terminal (stdin and stdout must be a TTY)")
+        raise ConfigError("%s needs an interactive terminal (stdin and stdout must be a TTY)" % name)
+
+
+def cmd_setup(args, out):
+    _need_tty(args, "setup")
+    from . import setup
+    return setup.run(args.config)
+
+
+def cmd_tui(args, out):
+    _need_tty(args, "tui")
+    if not os.path.exists(cfgmod.config_path(args.config)):  # first run: set up before opening the dashboard
+        rc = cmd_setup(args, out)
+        if rc:
+            return rc
     from . import tui  # curses is only needed here
     return tui.run(args.config)
 
@@ -461,7 +476,7 @@ def cmd_version(args, out):
 COMMANDS = {"init": cmd_init, "list": cmd_list, "add": cmd_add, "remove": cmd_remove, "run": cmd_run,
             "status": cmd_status, "doctor": cmd_doctor, "version": cmd_version,
             "install-schedule": cmd_install_schedule, "uninstall-schedule": cmd_uninstall_schedule,
-            "project": cmd_project, "log": cmd_log, "source": cmd_source, "tui": cmd_tui}
+            "project": cmd_project, "log": cmd_log, "source": cmd_source, "setup": cmd_setup, "tui": cmd_tui}
 
 
 def main(argv=None):
