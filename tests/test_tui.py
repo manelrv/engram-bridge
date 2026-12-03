@@ -864,6 +864,31 @@ def screen_text(data, rows, cols):
 class CursesSmoke(Base):
     """Real curses on a pseudo-terminal: start, show the panel, sync the selected target with `s`, quit with `q`."""
 
+    def test_low_colour_terminals_render_without_painting(self):
+        # xterm-color (8 colours) and vt100 (none) cannot hide the cursor: curs_set must not crash the panel.
+        self.write_config([self.target("alpha", "tA", ["a"])])
+        for term in ("xterm-color", "vt100"):
+            with self.subTest(term=term):
+                master, slave = pty.openpty()
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
+                env = dict(os.environ, TERM=term, PYTHONPATH=os.path.join(ROOT, "src"))
+                proc = subprocess.Popen([sys.executable, "-m", "engram_bridge.cli", "tui"],
+                                        stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+                os.close(slave)
+                try:
+                    shown = self.read_until(master, b": quit")  # the key itself is coloured apart from its label
+                    for label in (b"BRIDGE ONLINE", b"Targets", b"alpha", b": quit"):
+                        self.assertIn(label, shown)
+                    self.assertNotRegex(shown, rb"\x1b\[(?:[\d;]*;)?(?:48;[25];[\d;]+|4[0-7]|10[0-7])m")
+                    os.write(master, b"q")
+                    self.read_until(master, b"\0", 2)
+                    self.assertEqual(proc.wait(timeout=10), 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+                    os.close(master)
+
     def read_until(self, fd, needle, timeout=10):
         buf = b""
         end = time.time() + timeout

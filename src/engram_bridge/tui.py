@@ -491,7 +491,7 @@ def _prompt(scr, curses, label, mask=False):
     too-small message."""
     value, pending = "", b""
     look = _look(curses)
-    curses.curs_set(1)
+    _cursor(curses, 1)
     try:
         while True:
             if _too_small(scr):
@@ -526,7 +526,7 @@ def _prompt(scr, curses, label, mask=False):
                 if text.isprintable():
                     value += text
     finally:
-        curses.curs_set(0)
+        _cursor(curses, 0)
 
 
 def _check_line(look, line):
@@ -888,9 +888,16 @@ def _act(scr, curses, model, key, row):
     return message, _tone(ok, message)
 
 
+def _cursor(curses, visibility):
+    """Show or hide the cursor when the terminal can (vt100 and xterm-color cannot)."""
+    try:
+        curses.curs_set(visibility)
+    except curses.error:
+        pass
+
 def _loop(scr, curses, model):
     global _LOOK
-    curses.curs_set(0)
+    _cursor(curses, 0)
     _LOOK = look = make_look(curses)
     model.refresh()
     cursor, acur, focus, message, tone = 0, 0, "targets", "ready", "info"
