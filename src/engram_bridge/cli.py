@@ -233,9 +233,9 @@ def cmd_target_add(args, out):
                                   % (tokens.describe(new.token), other.name))
         token = _read_stdin_token()
         try:
-            existing = tokens.resolve(new.token, eng.extra_strip)
-        except SecretError:  # no item yet (or unreadable: the store below fails closed)
-            existing = None
+            existing = tokens.existing(new.token, eng.extra_strip)  # None only when the item is known not to exist
+        except SecretError as ex:
+            raise SafetyError("%s; refusing to replace an item whose current value cannot be checked" % ex)
         if existing is not None and existing != token:
             raise SafetyError("token source %s already holds a different token; refusing to overwrite it. Rotate it "
                               "yourself with `security` or `secret-tool`, then run target add without --token-stdin"

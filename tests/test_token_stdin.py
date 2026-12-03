@@ -47,6 +47,15 @@ if argv == ["-i"]:
             store[key] = o["-w"]
             json.dump(store, open(sp, "w"))
 elif argv[0] == "find-generic-password":
+    if os.environ.get("FAKE_LOOKUP_RC"):
+        sys.stderr.write("locked or dismissed\\n")
+        sys.exit(int(os.environ["FAKE_LOOKUP_RC"]))
+    if os.environ.get("FAKE_LOOKUP_GARBAGE"):
+        sys.stdout.buffer.write(b"\\xff\\xfe")
+        sys.exit(0)
+    if os.environ.get("FAKE_LOOKUP_SLEEP"):
+        import time
+        time.sleep(float(os.environ["FAKE_LOOKUP_SLEEP"]))
     o = {argv[i]: argv[i + 1] for i in range(1, len(argv) - 1, 2)}
     key = o["-s"] + "|" + o["-a"]
     if key not in store:
@@ -69,6 +78,15 @@ if argv[0] == "store":
         store["|".join(a for a in argv[2:])] = stdin
         json.dump(store, open(sp, "w"))
 else:
+    if os.environ.get("FAKE_LOOKUP_RC"):
+        sys.stderr.write("collection locked\\n")
+        sys.exit(int(os.environ["FAKE_LOOKUP_RC"]))
+    if os.environ.get("FAKE_LOOKUP_GARBAGE"):
+        sys.stdout.buffer.write(b"\\xff\\xfe")
+        sys.exit(0)
+    if os.environ.get("FAKE_LOOKUP_SLEEP"):
+        import time
+        time.sleep(float(os.environ["FAKE_LOOKUP_SLEEP"]))
     key = "|".join(argv[1:])
     if key not in store:
         sys.exit(1)
@@ -121,7 +139,7 @@ class TokenStdin(Base):
     def test_non_utf8_store_failure_returns_redacted_envelope(self):
         path = os.path.join(self.fake, "security")
         with open(path, "w") as f:
-            f.write("#!/usr/bin/env python3\nimport sys\nsys.stderr.buffer.write(sys.stdin.buffer.read() + b'\\xff')\nsys.exit(7)\n")
+            f.write("#!/usr/bin/env python3\nimport sys\nif sys.argv[1] == 'find-generic-password':\n    sys.exit(44)\nsys.stderr.buffer.write(sys.stdin.buffer.read() + b'\\xff')\nsys.exit(7)\n")
         rc, out, err = self.add(TOKEN + "\n", "--token-keychain", "svc/alpha", "--token-stdin", json_out=True)
         self.assertEqual((rc, err), (3, ""))
         self.assertEqual(json.loads(out), {"contract": 1, "ok": False, "error": "token store keychain:svc/alpha failed (exit 7)"})
@@ -157,6 +175,38 @@ class TokenStdin(Base):
                               "--token-stdin", name="beta", kind="tB")
         self.assertEqual((rc, err), (0, ""))
         self.assertEqual(self.stored()["service|engram|target|beta"], TOKEN)
+
+    def test_an_unreadable_existing_item_is_refused_not_overwritten(self):
+        cases = (("other exit", {"FAKE_LOOKUP_RC": "128"}), ("exit 1 on keychain", {"FAKE_LOOKUP_RC": "1"}),
+                 ("undecodable output", {"FAKE_LOOKUP_GARBAGE": "1"}), ("timeout", {"FAKE_LOOKUP_SLEEP": "5"}))
+        for flags, key in ((("--token-keychain", "svc/alpha"), "svc/alpha|tester"),
+                           (("--token-secret-tool", "service=engram", "target=alpha"), "service|engram|target|alpha")):
+            for label, env in cases:
+                if label == "exit 1 on keychain" and flags[0] != "--token-keychain":
+                    continue  # exit 1 is secret-tool's not-found result
+                with self.subTest(flags=flags[0], case=label), mock.patch.dict(os.environ, env), \
+                        mock.patch.object(tokens, "TIMEOUT", 1):
+                    with open(os.path.join(self.fake, "store.json"), "w") as f:
+                        json.dump({key: "the-old-token"}, f)
+                    rc, out, err = self.add(TOKEN + "\n", *flags, "--token-stdin")
+                    self.assertEqual((rc, out), (3, ""))
+                    self.assertIn("error: ", err)
+                    self.assertIn(flags[1] if flags[0] == "--token-keychain" else "secret-tool:service=engram", err)
+                    self.assertIn("refusing", err)
+                    self.assertNotIn(TOKEN + "", err)
+                    self.assertNotIn("the-old-token", err)
+                    self.assertEqual(self.load()["targets"], [])
+                    self.assertEqual(self.stored(), {key: "the-old-token"})
+                    self.assertEqual(self.store_calls(), [])
+
+    def test_a_not_found_result_is_stored_for_both_helpers(self):
+        for flags, key in ((("--token-keychain", "svc/new"), "svc/new|tester"),
+                           (("--token-secret-tool", "service=engram", "target=new"), "service|engram|target|new")):
+            with self.subTest(flags=flags[0]):
+                rc, _, err = self.add(TOKEN + "\n", *flags, "--token-stdin", name="new")
+                self.assertEqual((rc, err), (0, ""))
+                self.assertEqual(self.stored()[key], TOKEN)
+                self.cli("target", "remove", "new")
 
     def assert_nothing_saved(self):
         self.assertEqual(self.load()["targets"], [])

@@ -51,6 +51,38 @@ def _run(argv, spec, hide):
     return p.stdout
 
 
+def existing(spec, hide=()):
+    """The value already stored for a keychain or secret-tool spec, None only when the helper explicitly says the
+    item does not exist (`security` exit 44; `secret-tool lookup` exit 1 with no output at all).
+
+    Any other outcome (timeout, dismissed prompt, locked store, other exit code, undecodable or empty or
+    control-character output) raises SecretError: the caller must not treat an unreadable item as absent."""
+    if "keychain" in spec:
+        k = spec["keychain"]
+        argv = ["security", "find-generic-password", "-s", k["service"], "-a", keychain_account(k), "-w"]
+        absent = lambda p: p.returncode == 44
+    else:
+        argv = ["secret-tool", "lookup"]
+        for key, val in spec["secret_tool"]["attributes"].items():
+            argv += [key, val]
+        absent = lambda p: p.returncode == 1 and not p.stdout and not p.stderr
+    try:
+        p = subprocess.run(argv, env=scrubbed_env(hide), capture_output=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        raise SecretError("token source %s cannot be read: %s" % (describe(spec), type(ex).__name__))
+    if absent(p):
+        return None
+    if p.returncode != 0:
+        raise SecretError("token source %s cannot be read (helper exit %d)" % (describe(spec), p.returncode))
+    try:
+        value = p.stdout.decode("utf-8").rstrip("\r\n")
+    except UnicodeDecodeError:
+        raise SecretError("token source %s holds a value that cannot be read" % describe(spec))
+    if not value or any(unicodedata.category(c) == "Cc" for c in value):
+        raise SecretError("token source %s holds an empty value or a control character" % describe(spec))
+    return value
+
+
 def resolve(spec, hide=()):
     """Return the token for a validated token spec, None when no token is configured.
 

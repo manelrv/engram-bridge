@@ -234,8 +234,38 @@ class Setup(Base):
         self.assertIn("aborted", err)
         self.assertIn("Done so far: config created", err)
         self.assertIn("target personal added", err)
+        self.assertIn("interrupted while installing the schedule", err)
+        self.assertNotIn("Nothing else was changed", err)
         self.assertNotIn("Traceback", err)
         self.assertEqual(self.config()["targets"][0]["name"], "personal")
+
+    def test_ctrl_c_while_adding_the_target_says_it_may_be_partial(self):
+        with mock.patch.object(setup.cli, "cmd_target_add", side_effect=KeyboardInterrupt):
+            rc, _, err = self.go(self.HAPPY)
+        self.assertEqual(rc, 1)
+        self.assertIn("Done so far: config created", err)
+        self.assertIn("interrupted while adding target personal: the secret item and the target store may already "
+                      "exist; check with `engram-bridge doctor`", err)
+        self.assertNotIn("Nothing else was changed", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_ctrl_c_while_creating_the_config_or_adding_the_project_is_reported_too(self):
+        with mock.patch.object(setup.cli, "cmd_init", side_effect=KeyboardInterrupt):
+            rc, _, err = self.go(self.HAPPY)
+        self.assertEqual(rc, 1)
+        self.assertIn("interrupted while creating the config", err)
+        self.assertNotIn("Nothing was changed", err)
+        os.path.exists(self.cfg) and os.remove(self.cfg)
+        with mock.patch.object(setup.cli, "cmd_add", side_effect=KeyboardInterrupt):
+            rc, _, err = self.go(["", "", SERVER, "", "", "y", "n"])
+        self.assertIn("interrupted while adding project notes", err)
+        self.assertIn("target personal added", err)
+
+    def test_a_prompt_time_abort_keeps_the_plain_report(self):
+        rc, _, err = self.go(self.HAPPY, abort_at=5)
+        self.assertEqual(rc, 1)
+        self.assertIn("Nothing else was changed", err)
+        self.assertNotIn("interrupted while", err)
 
     def test_ctrl_c_during_the_checks_is_reported_too(self):
         with mock.patch.object(setup.cli, "cmd_doctor", side_effect=KeyboardInterrupt):
@@ -243,6 +273,7 @@ class Setup(Base):
         self.assertEqual(rc, 1)
         self.assertIn("aborted", err)
         self.assertIn("target personal added", err)
+        self.assertIn("Nothing else was changed", err)  # the checks are read-only
 
     def test_the_current_project_and_the_schedule_are_offered_and_done_on_yes(self):
         rc, out, _ = self.go(["", "", SERVER, "", "", "y", ""])
