@@ -96,7 +96,7 @@ Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log 
 | `t` | add a target: name, store, server, Keychain service (macOS) or `secret-tool` attributes (Linux) and a masked token, stored with `--token-stdin` |
 | `d` | doctor checks |
 | `l` | tail of the scheduled-run log (launchd log file on macOS, user journal on Linux) |
-| `g` | refresh |
+| `g` | refresh (also re-reads the Main cloud section) |
 | `q` / `Esc` | quit (or go back / cancel a prompt) |
 
 The home screen is an Engram-style dashboard, top to bottom: a framed banner (`⇄ BRIDGE ONLINE`, or `⇄ BRIDGE DEGRADED` in red when a project's last run failed; `SYNC: OK n/m`, `SYNC: n FAILED`, `n PENDING`; BRIDGE in block letters; a tagline), a stats card (targets, projects routed, and, when not zero, ok, failed, pending remirror), the **Targets** list (targets and their projects with the last run: `✓ ok` / `✗ failed` / `never run`, the failure cause, the time at the right edge, a yellow `! remirror pending`) and the **Actions** menu (each item shows its letter key). All of it comes from the last-run data, never from running `doctor`.

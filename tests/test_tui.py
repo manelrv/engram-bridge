@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from engram_bridge import schedule, tui
-from tests.support import Base
+from tests.support import Base, status_out
 from tests.test_token_stdin import FAKE_SECRET_TOOL, FAKE_SECURITY
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -328,6 +328,55 @@ class DoctorView(ModelBase):
         self.assertTrue(any("target.server (alpha)" in l for l in lines), lines)
 
 
+SRC_LIST = ("Projects (5):\n" + "".join("  %s  1 obs  1 session(s)  0 prompt(s)\n" % n
+                                        for n in ("one", "two", "three", "four", "five")))
+
+
+class MainCloudModel(ModelBase):
+    """S11.2: the Main cloud data comes from `engram-bridge source --json`, read once per load."""
+
+    def setUp(self):
+        super().setUp()
+        self.set("src projects list", SRC_LIST)
+        self.set("src cloud status --project", status_out("https://main.example", False))
+        for n in ("one", "two"):
+            self.set("src cloud status --project " + n, status_out("https://main.example", True))
+        self.set("src cloud status --project five", "Cloud status: configured\nServer: x\ngarbage\n")
+
+    def test_not_loaded_until_asked_and_never_part_of_the_rows(self):
+        self.m.refresh()
+        self.assertIsNone(self.m.main)
+        self.assertEqual(self.log(), [])  # refresh() (also run after every sync) never reads the main store
+        self.m.refresh_main()
+        self.assertEqual((self.m.main["enrolled"], self.m.main["unknown"], self.m.main["local_only"]),
+                         (["one", "two"], ["five"], 2))
+        self.assertIsNone(self.m.main_error)
+        self.assertEqual([(r.kind, r.project) for r in self.m.rows()],
+                         [("target", None), ("project", "a"), ("target", None), ("project", "b")])
+
+    def test_failure_is_kept_as_a_reason_and_clears_on_success(self):
+        self.set("src projects list", "garbage\n")
+        self.m.refresh_main()
+        self.assertIsNone(self.m.main)
+        self.assertEqual(self.m.main_error, "cannot read the main store's project list (unsupported Engram output)")
+        self.set("src projects list", SRC_LIST)
+        self.m.refresh_main()
+        self.assertIsNone(self.m.main_error)
+        self.assertEqual(self.m.main["total"], 5)
+
+    def test_malformed_document_is_unavailable(self):
+        with mock.patch.object(self.m, "call", return_value=(0, {"ok": True, "enrolled": "x"}, "")):
+            self.m.refresh_main()
+        self.assertIsNone(self.m.main)
+        self.assertTrue(self.m.main_error)
+
+    def test_reading_never_writes_or_sends_a_token(self):
+        self.m.refresh_main()
+        self.assertEqual({c["argv"][0] for c in self.log()}, {"projects", "cloud"})
+        self.assertTrue(all(c["token"] is None and c["data_dir"] == self.src for c in self.log()))
+        self.assert_no_pushes()
+
+
 class Refusals(Base):
     def test_without_a_tty_is_a_usage_error(self):
         rc, out, err = self.cli("tui")
@@ -622,7 +671,8 @@ class Look(ModelBase):
         """Run the real loop on a FakeScreen; returns the screen (frames and cell_frames per refresh)."""
         scr = FakeScreen(rows, cols, keys)
         m = model or self.model()
-        with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
+        with mock.patch.object(m, "refresh"), mock.patch.object(m, "refresh_main"), \
+                mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
             tui._loop(scr, fake_curses(colours, has_colors=bool(colours)), m)
         return scr
 
@@ -815,10 +865,108 @@ class Look(ModelBase):
         self.assertIn("p00", "\n".join(top))
         self.assertIn("1/41", top[1])
 
+    # --- S11.2: Main cloud (read-only, managed by Engram) ---
+    MAIN = {"ok": True, "enrolled": ["m-one", "m-two", "m-three"], "unknown": ["m-odd"], "local_only": 7,
+            "routed": 1, "total": 12}
+
+    def main_model(self, main=None, error=None, projects=None):
+        m = self.model_of(projects) if projects is not None else self.model()
+        m.main, m.main_error = (self.MAIN if main is None and error is None else main), error
+        return m
+
+    def test_main_cloud_section_sits_after_the_targets_and_before_the_actions(self):
+        lines = self.frame(self.uni(), rows=40, cols=100, model=self.main_model()).lines()
+        text = "\n".join(lines)
+        h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
+        self.assertIn("managed by Engram \u2022 engram cloud enroll", lines[h])
+        self.assertLess(next(i for i, l in enumerate(lines) if "owing" in l), h)
+        self.assertLess(h, next(i for i, l in enumerate(lines) if l.startswith("Actions")))
+        for n in ("m-one", "m-two", "m-three"):
+            self.assertRegex(text, r"(?m)^  \U0001f512 %s$" % n)
+        self.assertRegex(text, r"(?m)^  \? +m-odd +enrollment unknown$")
+        self.assertRegex(text, r"(?m)^7 local-only \(not in any cloud\)$")
+
+    def test_main_cloud_is_dimmed_and_the_heading_is_mauve(self):
+        look = tui.Look(tui.Theme(fake_curses(256)), tui.UNICODE)
+        scr = self.frame(look, rows=40, cols=100, model=self.main_model())
+        self.assertEqual(scr.attr_of("Main cloud"), look.theme.attr("section"))
+        for t in ("m-one", "7 local-only"):
+            self.assertEqual(scr.attr_of(t), look.theme.attr("muted"), t)
+
+    def test_ascii_lock_is_a_hash(self):
+        look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        lines = self.frame(look, rows=40, cols=100, model=self.main_model()).lines()
+        self.assertIn("  # m-one", lines)
+        self.assertTrue(all(ord(c) < 128 for l in lines for c in l))
+
+    def test_short_space_lists_what_fits_then_n_more_and_keeps_the_local_only_line(self):
+        many = dict(self.MAIN, enrolled=["e%02d" % i for i in range(30)], unknown=[])
+        lines = self.frame(self.uni(), rows=20, cols=80, model=self.main_model(many)).lines()
+        h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
+        shown = [l for l in lines[h + 1:] if l.startswith("  \U0001f512 ")]
+        more = [l for l in lines if l.startswith("  \u2026 ")]
+        self.assertTrue(0 < len(shown) < 30)
+        self.assertEqual(more, ["  \u2026 %d more" % (30 - len(shown))])
+        self.assertIn("7 local-only (not in any cloud)", lines)
+        self.assertEqual(sum(1 for l in lines if l.startswith("Actions")), 1)
+
+    def test_compact_one_liner_when_there_is_no_room_for_the_list(self):
+        lines = self.frame(self.uni(), rows=16, cols=80, model=self.main_model()).lines()
+        self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only", lines)
+        self.assertFalse(any("m-one" in l for l in lines))
+        self.assertEqual(sum(1 for l in lines if l.startswith("Actions")), 1)
+        for name in ("alpha", "ok-one", "broken", "owing"):
+            self.assertIn(name, "\n".join(lines))
+
+    def test_failure_is_one_line_and_the_rest_is_unaffected(self):
+        base = self.frame(self.uni(), model=self.model()).lines()
+        lines = self.frame(self.uni(), model=self.main_model(error="boom")).lines()
+        self.assertIn("main cloud: unavailable (boom)", lines)
+        self.assertEqual([l for l in lines if l != "main cloud: unavailable (boom)" and not l.startswith("Actions")
+                          and l not in base], [])
+        for name in ("alpha", "ok-one", "fresh"):
+            self.assertIn(name, "\n".join(lines))
+
+    def test_nothing_is_drawn_before_the_main_cloud_is_loaded(self):
+        text = "\n".join(self.frame(self.uni(), rows=40, cols=100).lines())
+        self.assertNotIn("Main cloud", text)
+        self.assertNotIn("main cloud", text)
+
+    def test_control_characters_in_main_names_never_reach_the_screen(self):
+        m = self.main_model(dict(self.MAIN, enrolled=["a\x1b[2Jb"]))
+        self.assertNotIn("\x1b", "\n".join(self.frame(self.uni(), rows=40, cols=100, model=m).lines()))
+
+    def test_cursor_keys_never_land_on_main_cloud_rows(self):
+        scr = self.drive([ord("j")] * 20 + [ord("k")] * 20 + [ord("q")], model=self.main_model(), rows=40, cols=100)
+        heads = [next(i for i, l in enumerate(f) if l.startswith("  Main cloud")) for f in scr.frames]
+        self.assertTrue(all(self.cursors(f)[0] < h for f, h in zip(scr.frames, heads)))
+
+    def test_loaded_at_startup_and_on_g_with_a_message_and_never_while_drawing(self):
+        m = self.model()
+        scr = FakeScreen(24, 80, [ord("j"), ord("g"), ord("j"), ord("q")])
+        with mock.patch.object(m, "refresh"), mock.patch.object(m, "refresh_main") as rm, \
+                mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
+            tui._loop(scr, fake_curses(0, has_colors=False), m)
+        self.assertEqual(rm.call_count, 2)  # startup + g, not once per frame
+        self.assertTrue(any("reading main cloud\u2026" in l for f in scr.frames for l in f))
+
+    def test_render_does_no_io_with_the_section(self):
+        with mock.patch.object(tui.Model, "call", side_effect=AssertionError("I/O while drawing")):
+            self.frame(self.uni(), rows=40, cols=100, model=self.main_model())
+
+    def test_unicode_check_covers_the_lock_glyph(self):
+        self.assertIs(tui.glyphs("ascii"), tui.ASCII)
+
+    def test_targets_and_actions_keep_their_rows_at_the_minimum_size_with_the_section(self):
+        lines = self.frame(self.uni(), rows=10, cols=84, model=self.main_model()).lines()
+        self.assertFalse(any(l.startswith("Actions") for l in lines))
+        self.assertTrue(any("alpha" in l for l in lines))
+
     def test_actions_menu_hides_when_there_is_no_room_and_tab_does_nothing(self):
         scr = FakeScreen(10, 84, [9, ord("j"), ord("q")])  # 9 x 80 inside the margin
         m = self.model()
-        with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
+        with mock.patch.object(m, "refresh"), mock.patch.object(m, "refresh_main"), \
+                mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
             tui._loop(scr, fake_curses(0, has_colors=False), m)
         self.assertFalse(any(l.startswith("Actions") for f in scr.frames for l in f))
         self.assertEqual([[i for i, l in enumerate(f) if l.startswith("  ▸")] for f in scr.frames], [[3], [3], [4]])

@@ -60,11 +60,11 @@ FONT = {c: tuple("".join("\u2588\u2588" if p == "#" else "  " for p in row) for 
 BANNER = tuple("  ".join(FONT[c][i] for c in "BRIDGE") for i in range(5))
 BANDS = ("section", "title", "band_blue", "num", "num")  # pink, lavender, blue, teal, teal
 UNICODE = {"cursor": "\u25b8 ", "ok": "\u2713", "fail": "\u2717", "warn": "!", "sep": " \u2022 ", "rule": "\u2500",
-           "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026",
+           "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026", "lock": "\U0001f512", "unknown": "? ",  # the lock is two cells wide: the unknown mark pads to match
            "dbox": ("\u2554", "\u2557", "\u255a", "\u255d", "\u2551", "\u2550"), "swap": "\u21c4", "dash": "\u2014",
            "banner": BANNER}
 ASCII = {"cursor": "> ", "ok": "+", "fail": "x", "warn": "!", "sep": " | ", "rule": "-", "box": ("+", "+", "+", "+", "|"),
-         "more": "...", "dbox": ("+", "+", "+", "+", "|", "="), "swap": "<>", "dash": "-", "banner": ("BRIDGE",)}
+         "more": "...", "lock": "#", "unknown": "?", "dbox": ("+", "+", "+", "+", "|", "="), "swap": "<>", "dash": "-", "banner": ("BRIDGE",)}
 SEP = " \u2022 "  # the separator wrap_help measures; ASCII mode draws " | " (same width)
 
 
@@ -166,7 +166,7 @@ class Theme:
 def glyphs(encoding=None):
     """Unicode glyphs when the locale can encode them, ASCII otherwise."""
     try:
-        "\u25b8\u2713\u2717\u2022\u2500\u256d\u2026\u21c4\u2550\u2588\u2014".encode(encoding or locale.getpreferredencoding(False))
+        "\u25b8\u2713\u2717\u2022\u2500\u256d\u2026\u21c4\u2550\u2588\u2014\U0001f512".encode(encoding or locale.getpreferredencoding(False))
         return UNICODE
     except (UnicodeEncodeError, LookupError):
         return ASCII
@@ -202,6 +202,8 @@ class Model:
         self.config = config
         self.targets = []
         self.error = None
+        self.main = None  # the main store's cloud view (`source`), None until loaded or when unavailable
+        self.main_error = None
 
     def call(self, *argv, stdin=None):
         """Run one CLI command. Returns (rc, json document or None, error text). `stdin` is the text the command
@@ -240,6 +242,18 @@ class Model:
         self.targets = [{"name": t["name"], "server": servers.get(t["name"], ""), "projects": t["projects"]}
                         for t in status["targets"]]
         self.error = None
+
+    def refresh_main(self):
+        """Load the read-only Main cloud view. Slow (one engram call per project): only at startup and on `g`."""
+        rc, doc, err = self.call("source")
+        self.main = None
+        names = lambda v: isinstance(v, list) and all(isinstance(n, str) and cfgmod.PROJECT_RE.fullmatch(n) for n in v)
+        if rc == 0 and doc and doc.get("ok") is True and names(doc.get("enrolled")) and names(doc.get("unknown")) \
+                and all(isinstance(doc.get(k), int) and not isinstance(doc.get(k), bool)
+                        for k in ("local_only", "routed", "total")):
+            self.main, self.main_error = doc, None
+        else:
+            self.main_error = err if rc else "unexpected answer from engram-bridge source"
 
     @staticmethod
     def describe_run(r):
@@ -369,6 +383,7 @@ HELP_ITEMS = ("j/k: navigate", "tab: focus", "enter: select", "s: sync", "S: syn
 ACTIONS = (("Sync selected", "s"), ("Sync all", "S"), ("Add current dir project", "a"), ("Add typed project", "A"),
            ("Remove", "r"), ("Move", "m"), ("Add target", "t"), ("Doctor", "d"), ("Log", "l"), ("Refresh", "g"),
            ("Quit", "q"))
+MENU_FLOOR = 6  # rows the Actions menu keeps when the Main cloud list asks for room
 FULL_ROWS, FULL_COLS = 38, 73  # the banner and the stats card need this room; below it the header is one line
 BANNER_WIDTH = 74
 MARGIN_TOP, MARGIN_SIDE = 1, 2  # outer margin around the whole dashboard, as in the Engram TUI
@@ -737,25 +752,67 @@ class Layout(NamedTuple):
     top: int  # rows above the Targets heading
     t_rows: int  # visible rows of the Targets list
     a_rows: int  # visible rows of the Actions menu (0: it does not fit)
+    m_rows: int = 0  # rows of the Main cloud block (0: nothing to show or no room)
 
 
 def banner_height(look):
     return len(look.g["banner"]) + 6  # border, status row, blank, letters, blank, tagline, border
 
 
-def _layout(h, w, look, stats, count):
+def main_want(model):
+    """The rows the Main cloud block would like: heading, one per project, the local-only line; 0 = no block."""
+    if model.main_error:
+        return 1
+    if model.main is None:
+        return 0
+    return 2 + len(model.main["enrolled"]) + len(model.main["unknown"])
+
+
+def _layout(h, w, look, stats, count, want=0):
     """The row budget of the home screen, or None when it does not fit. The list rows and the Actions heading share
     what is left under the Targets heading, above the rule, the message and the footer."""
     for full in (h >= FULL_ROWS and w >= FULL_COLS, False):
         top = banner_height(look) + len(stat_lines(stats)) + 3 if full else 1  # a blank row under the card
-        avail = h - len(wrap_help(w)) - 3 - top
-        if avail < 1:
+        whole = h - len(wrap_help(w)) - 3 - top
+        if whole < 1:
             continue
+        keep = 1 if want and whole > 1 else 0  # one row is always kept for the Main cloud one-liner
+        avail = whole - keep
         need = max(1, count)
         room = avail - min(need, 4) - 1  # what an Actions menu may take after its heading
         a_rows = min(len(ACTIONS), room) if room >= 1 else 0
-        return Layout(full, top, min(need, avail - (a_rows + 1 if a_rows else 0)), a_rows)
+        t_rows = min(need, avail - (a_rows + 1 if a_rows else 0))
+        free = whole - t_rows - (a_rows + 1 if a_rows else 0)  # the kept row plus what the lists leave over
+        if keep and want > free and a_rows > MENU_FLOOR:  # the menu scrolls: it lends rows to the Main cloud list
+            lend = min(want - free, a_rows - MENU_FLOOR)
+            a_rows, free = a_rows - lend, free + lend
+        return Layout(full, top, t_rows, a_rows, min(want, free) if keep else 0)
     return None
+
+
+def _draw_main(scr, look, model, y, rows, width):
+    """The Main cloud block in `rows` rows from `y`: read-only, dimmed, nothing selectable."""
+    th, g = look.theme, look.g
+    muted = th.attr("muted")
+    if model.main_error:
+        _seg(scr, y, 0, _fit("main cloud: unavailable (%s)" % clean(model.main_error), width, g["more"]), th.attr("error"))
+        return
+    main = model.main
+    listed = [(g["lock"], n, "") for n in main["enrolled"]] + [(g["unknown"], n, "  enrollment unknown") for n in main["unknown"]]
+    local = "%d local-only (not in any cloud)" % main["local_only"]
+    if rows < 2 + len(listed) and rows < 4:  # no room for a useful list
+        _seg(scr, y, 0, _fit("Main cloud (Engram): %d enrolled%s%d local-only" % (len(main["enrolled"]), g["sep"],
+                                                                                 main["local_only"]), width, g["more"]),
+             muted)
+        return
+    x = _seg(scr, y, 0, "Main cloud", th.attr("section"))
+    _seg(scr, y, x + 2, "managed by Engram%sengram cloud enroll" % g["sep"], muted)
+    shown = listed if rows >= 2 + len(listed) else listed[:rows - 3]
+    for i, (mark, name, note) in enumerate(shown):
+        _seg(scr, y + 1 + i, 0, _fit("  %s %s%s" % (mark, clean(name), note), width, g["more"]), muted)
+    if len(shown) < len(listed):
+        _seg(scr, y + 1 + len(shown), 0, "  %s %d more" % (g["more"], len(listed) - len(shown)), muted)
+    _seg(scr, y + rows - 1, 0, local, muted)
 
 
 def _frame(scr, look, y0, y1, x1, double=False):
@@ -827,7 +884,7 @@ def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
     footer = wrap_help(w)
     rows = model.rows()
     stats = stats_of(model)
-    lay = _layout(h, w, look, stats, len(rows))
+    lay = _layout(h, w, look, stats, len(rows), main_want(model))
     if not lay:
         whole = getattr(scr, "outer", scr)  # the message gets the whole screen, margin included
         _put(whole, 0, 0, "terminal too small", whole.getmaxyx()[1] - 1)
@@ -858,6 +915,9 @@ def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
     for i, row in enumerate(rows[first:first + lay.t_rows]):
         _draw_row(scr, look, row, y + 1 + i, first + i == cursor, name_width, focus == "targets")
     y += 1 + lay.t_rows
+    if lay.m_rows:
+        _draw_main(scr, look, model, y, lay.m_rows, width)
+        y += lay.m_rows
     if lay.a_rows:
         x = _seg(scr, y, 0, "Actions", th.attr("section"))
         if rows:
@@ -902,7 +962,10 @@ def _act(scr, curses, model, key, row):
         return QUIT
     look = _look(curses)
     if key == ord("g"):
+        _status(scr, look, "warn", "reading main cloud%s" % look.g["more"])
+        scr.refresh()
         model.refresh()
+        model.refresh_main()
         return "refreshed", "info"
     if key == ord("d"):
         _status(scr, look, "warn", "running doctor...")
@@ -935,6 +998,7 @@ def _loop(screen, curses, model):
     _cursor(curses, 0)
     _LOOK = look = make_look(curses)
     model.refresh()
+    model.refresh_main()
     cursor, acur, focus, message, tone = 0, 0, "targets", "ready", "info"
     while True:
         rows = model.rows()
