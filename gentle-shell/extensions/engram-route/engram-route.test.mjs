@@ -370,8 +370,8 @@ test("completions: subcommands, then targets from list --json", async () => {
   const e = env({});
   try {
     const { cmd } = load();
-    assert.deepEqual((await cmd.getArgumentCompletions("")).map((i) => i.value), ["add", "remove", "sync", "tui"]);
-    assert.deepEqual((await cmd.getArgumentCompletions("s")).map((i) => i.value), ["sync"]);
+    assert.deepEqual((await cmd.getArgumentCompletions("")).map((i) => i.value), ["add", "remove", "sync", "tui", "setup"]);
+    assert.deepEqual((await cmd.getArgumentCompletions("sy")).map((i) => i.value), ["sync"]);
     assert.deepEqual((await cmd.getArgumentCompletions("add ")).map((i) => i.value), ["add personal", "add client-b"]);
     assert.deepEqual((await cmd.getArgumentCompletions("add cl")).map((i) => i.value), ["add client-b"]);
     assert.equal(await cmd.getArgumentCompletions("add zzz"), null);

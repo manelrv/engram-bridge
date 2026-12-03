@@ -1,12 +1,13 @@
 // /engram-route: manage engram-bridge routing from Gentle Shell (Pi). No model calls, no tokens.
 import { runEngine, PROJECT_RE, TARGET_RE, SUPPORTED_CONTRACT } from "./engine.js";
 import { runTui } from "./tui.js";
+import { runSetup } from "./setup.js";
 
 const QUERY_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 15 * 60_000;
-const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all] | tui";
-const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install engram-bridge";
-const SUBCOMMANDS = ["add", "remove", "sync", "tui"];
+const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all] | tui | setup";
+const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install git+https://github.com/manelrv/engram-bridge (or pipx install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
+const SUBCOMMANDS = ["add", "remove", "sync", "tui", "setup"];
 
 let pending = Promise.resolve();
 /** Resolves when the in-flight session_start check is done (tests; Pi never awaits it). */
@@ -176,6 +177,10 @@ async function handler(args, ctx) {
     if (rest.length || parsed.project) return ctx.ui.notify(USAGE, "error");
     return runTui(ctx, { handler, panelStatus: (c) => showStatus({ positional: [], all: false, project: undefined, error: null }, c, true), mutate, resolveProject, validTargets, queryOk, engineError, doctorLines, validDoctor, clean, QUERY_TIMEOUT_MS });
   }
+  if (sub === "setup") {
+    if (rest.length || parsed.project) return ctx.ui.notify(USAGE, "error");
+    return runSetup(ctx, { mutate, resolveProject, validTargets, queryOk, engineError, clean, QUERY_TIMEOUT_MS, handler });
+  }
   if (sub === "sync") {
     if (rest.length || (parsed.all && parsed.project)) return ctx.ui.notify(USAGE, "error");
     return sync(parsed, ctx);
@@ -241,7 +246,7 @@ async function startupCheck(ctx) {
 
 export default function (pi) {
   pi.registerCommand("engram-route", {
-    description: "Show/manage engram-bridge routing: add <target> | remove | sync [--all] | tui",
+    description: "Show/manage engram-bridge routing: add <target> | remove | sync [--all] | tui | setup",
     getArgumentCompletions,
     handler,
   });

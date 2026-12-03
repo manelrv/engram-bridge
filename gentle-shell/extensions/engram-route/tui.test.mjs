@@ -98,7 +98,7 @@ const typed = (s) => [...s];
 
 test("tui is a completion; existing subcommands still complete", async () => {
   const { cmd } = harness({});
-  assert.deepEqual((await cmd.getArgumentCompletions("")).map((i) => i.value), ["add", "remove", "sync", "tui"]);
+  assert.deepEqual((await cmd.getArgumentCompletions("")).map((i) => i.value), ["add", "remove", "sync", "tui", "setup"]);
   assert.deepEqual((await cmd.getArgumentCompletions("t")).map((i) => i.value), ["tui"]);
 });
 
@@ -517,5 +517,231 @@ test("plain /engram-route never calls source", async () => {
     await h.cmd.handler("", h.ctx);
     await h.cmd.handler("--project alpha", h.ctx);
     assert.ok(!e.allCalls().some((c) => c[0] === "source"));
+  } finally { e.done(); }
+});
+
+// ---- /engram-route setup (S13.4) ----
+const NOCONFIG = { code: 2, stdout: { contract: 1, ok: false, error: "config not found at /x/config.json; run `engram-bridge init --source DIR`" } };
+const withPlatform = async (platform, fn) => {
+  const orig = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: platform });
+  try { return await fn(); } finally { Object.defineProperty(process, "platform", orig); }
+};
+const setupEnv = (extra = {}) => env({ list: NOCONFIG, init: OK, "install-schedule": OK, ...extra });
+const setupCalls = (e) => e.allCalls().filter((c) => c[0] !== "project");
+
+test("setup is listed in completions and the usage text", async () => {
+  const e = env();
+  try {
+    const h = harness({});
+    assert.deepEqual((await h.cmd.getArgumentCompletions("se")).map((i) => i.value), ["setup"]);
+    await h.cmd.handler("bogus", h.ctx);
+    assert.match(h.notes[0].m, /\| setup/);
+    assert.match(h.notes[0].m, /tui/);
+  } finally { e.done(); }
+});
+
+test("setup rejects extra arguments and flags with the usage notice", async () => {
+  const e = setupEnv();
+  try {
+    for (const a of ["setup extra", "setup --all", "setup --project alpha"]) {
+      const h = harness({});
+      await h.cmd.handler(a, h.ctx);
+      assert.equal(h.notes[0].l, "error");
+      assert.match(h.notes[0].m, /Usage/);
+    }
+    assert.deepEqual(e.allCalls(), []);
+  } finally { e.done(); }
+});
+
+test("setup without interactive UI: one short notice, engine never called", async () => {
+  const e = setupEnv();
+  try {
+    for (const opts of [{ hasUI: false }, { mode: "rpc" }]) {
+      const h = harness({}, opts);
+      await h.cmd.handler("setup", h.ctx);
+      assert.equal(h.notes.length, 1);
+      assert.match(h.notes[0].m, /interactive/i);
+    }
+    assert.deepEqual(e.allCalls(), []);
+  } finally { e.done(); }
+});
+
+test("setup with the engine missing shows the real install command and engram-bridge setup", async () => {
+  const e = setupEnv();
+  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
+  try {
+    const h = harness({});
+    await h.cmd.handler("setup", h.ctx);
+    assert.equal(h.notes.length, 1);
+    assert.match(h.notes[0].m, /uv tool install git\+https:\/\/github\.com\/manelrv\/engram-bridge/);
+    assert.match(h.notes[0].m, /pipx/);
+    assert.match(h.notes[0].m, /engram-bridge setup/);
+    assert.doesNotMatch(h.notes[0].m, /uv tool install engram-bridge/);
+  } finally { e.done(); }
+});
+
+test("setup with an existing config says so and offers the Add target flow", async () => {
+  const e = setupEnv({ list: { stdout: LIST } });
+  try {
+    const h = harness({ confirm: [false] });
+    await h.cmd.handler("setup", h.ctx);
+    assert.ok(h.notes.some((n) => /already/i.test(n.m)));
+    assert.deepEqual(setupCalls(e), [["list", "--json"]]);
+    const h2 = harness({
+      confirm: [true, true], select: ["macOS Keychain"],
+      input: ["lab", "/tmp/s", "https://lab.example.com", "engram-bridge/lab", ""],
+      custom: [[...typed(TOKEN), "\r"]],
+    });
+    await h2.cmd.handler("setup", h2.ctx);
+    assert.deepEqual(setupCalls(e).filter((c) => c[0] === "target").length, 1);
+    assert.ok(!setupCalls(e).some((c) => c[0] === "init"));
+  } finally { e.done(); }
+});
+
+test("setup (macOS): init without --source, target add without --store, token only on stdin, then project and schedule", async () => {
+  const e = setupEnv();
+  try {
+    await withPlatform("darwin", async () => {
+      const h = harness({
+        select: ["macOS Keychain"],
+        input: ["", "https://lab.example.com", ""],
+        custom: [[...typed(TOKEN), "\r"]],
+        confirm: [true, true, true],
+      });
+      await h.cmd.handler("setup", h.ctx);
+      assert.deepEqual(setupCalls(e), [
+        ["list", "--json"],
+        ["init", "--json"],
+        ["target", "add", "personal", "--server", "https://lab.example.com", "--token-keychain", "engram-bridge/personal", "--token-stdin", "--json"],
+        ["add", "gamma", "--target", "personal", "--json"],
+        ["install-schedule", "--json"],
+      ]);
+      assert.deepEqual(e.stdins(), [`${TOKEN}\n`]);
+      const everything = JSON.stringify([e.allCalls(), h.notes, h.shown.filter((s) => !s.custom)]);
+      assert.ok(!everything.includes(TOKEN) && !everything.includes("SECRET"));
+      assert.ok(!h.shown.find((s) => s.custom).custom.some((f) => f.includes("tok-")));
+      assert.ok(h.notes.every((n) => n.l !== "error"));
+    });
+  } finally { e.done(); }
+});
+
+test("setup (linux): secret-tool default attributes, optional steps declined", async () => {
+  const e = setupEnv();
+  try {
+    await withPlatform("linux", async () => {
+      const h = harness({
+        select: ["Secret Service"],
+        input: ["lab", "https://lab.example.com", ""],
+        custom: [[...typed(TOKEN), "\r"]],
+        confirm: [true, false, false],
+      });
+      await h.cmd.handler("setup", h.ctx);
+      assert.deepEqual(setupCalls(e), [
+        ["list", "--json"], ["init", "--json"],
+        ["target", "add", "lab", "--server", "https://lab.example.com", "--token-secret-tool", "service=engram-bridge", "target=lab", "--token-stdin", "--json"],
+      ]);
+      assert.deepEqual(e.stdins(), [`${TOKEN}\n`]);
+    });
+  } finally { e.done(); }
+});
+
+test("setup: no-token option sends no token flags and no stdin", async () => {
+  const e = setupEnv();
+  try {
+    const h = harness({ select: ["No token"], input: ["", "http://localhost:18080"], confirm: [true, false, false] });
+    await h.cmd.handler("setup", h.ctx);
+    assert.deepEqual(setupCalls(e).slice(1), [["init", "--json"], ["target", "add", "personal", "--server", "http://localhost:18080", "--json"]]);
+    assert.deepEqual(e.stdins(), []);
+  } finally { e.done(); }
+});
+
+test("setup: cancel at any prompt says Cancelled. and makes no engine call beyond the config check", async () => {
+  const e = setupEnv();
+  try {
+    const keychain = (extra) => ({ select: ["macOS Keychain"], input: ["", "https://lab.example.com", ""], custom: [[...typed(TOKEN), "\r"]], confirm: [true], ...extra });
+    await withPlatform("darwin", async () => {
+      const cases = [
+        { input: [undefined] },
+        { input: ["", undefined] },
+        { input: ["", "https://lab.example.com"], select: [] },
+        keychain({ input: ["", "https://lab.example.com", undefined] }),
+        keychain({ custom: [["\x1b"]] }),
+        keychain({ confirm: [false] }),
+      ];
+      for (const c of cases) {
+        const h = harness(c);
+        await h.cmd.handler("setup", h.ctx);
+        assert.equal(h.notes[h.notes.length - 1].m, "Cancelled.", JSON.stringify(c));
+      }
+    });
+    assert.deepEqual(setupCalls(e), cases_list_only(6));
+    assert.deepEqual(e.stdins(), []);
+  } finally { e.done(); }
+});
+const cases_list_only = (n) => Array.from({ length: n }, () => ["list", "--json"]);
+
+test("setup: invalid answers never reach init or target add", async () => {
+  const e = setupEnv();
+  try {
+    const cases = [
+      { input: ["Bad Name"] },
+      { input: ["", ""] },
+      { input: ["", "ftp://nope"] },
+      { input: ["", "https://lab.example.com", "-bad-service"], select: ["macOS Keychain"] },
+      { input: ["", "https://lab.example.com", ""], select: ["macOS Keychain"], custom: [["\r"]], confirm: [true] },
+    ];
+    await withPlatform("darwin", async () => {
+      for (const c of cases) { const h = harness(c); await h.cmd.handler("setup", h.ctx); }
+    });
+    assert.deepEqual(setupCalls(e), cases_list_only(cases.length));
+    assert.deepEqual(e.stdins(), []);
+  } finally { e.done(); }
+});
+
+test("setup: init failure stops before target add; target add failure never shows the token", async () => {
+  const run = async (spec) => {
+    const e = setupEnv(spec);
+    try {
+      return await withPlatform("darwin", async () => {
+        const h = harness({ select: ["macOS Keychain"], input: ["", "https://lab.example.com", ""], custom: [[...typed(TOKEN), "\r"]], confirm: [true, true, true] });
+        await h.cmd.handler("setup", h.ctx);
+        return { calls: setupCalls(e).map((c) => c[0]), notes: h.notes, everything: JSON.stringify([h.notes, h.shown.filter((s) => !s.custom)]) };
+      });
+    } finally { e.done(); }
+  };
+  const a = await run({ init: { code: 2, stdout: { contract: 1, ok: false, error: "config exists" } } });
+  assert.deepEqual(a.calls, ["list", "init"]);
+  assert.ok(a.notes.some((n) => n.l === "error" && /init/.test(n.m)));
+  const b = await run({ "target add": { code: 3, stdout: { contract: 1, ok: false, error: `bad ${TOKEN} here` } } });
+  assert.deepEqual(b.calls, ["list", "init", "target"]);
+  assert.ok(!b.everything.includes(TOKEN));
+  assert.ok(b.notes.some((n) => n.l === "error" && /target add/.test(n.m)));
+  const c = await run({ "target add": { stdout: { contract: 1 } } });
+  assert.deepEqual(c.calls, ["list", "init", "target"]);
+  assert.ok(!c.notes.some((n) => /ready|added/i.test(n.m) && n.l === "info"));
+});
+
+test("setup: other list failures are reported, not treated as a missing config", async () => {
+  for (const list of [{ code: 2, stdout: { contract: 1, ok: false, error: "config invalid" } }, { code: 1, stdout: "" }, { code: 2, stdout: { contract: 2, ok: false, error: "config not found at /x" } }]) {
+    const e = setupEnv({ list });
+    try {
+      const h = harness({});
+      await h.cmd.handler("setup", h.ctx);
+      assert.deepEqual(setupCalls(e), [["list", "--json"]]);
+      assert.equal(h.notes[h.notes.length - 1].l, "error");
+    } finally { e.done(); }
+  }
+});
+
+test("setup: refused optional steps still report; failed schedule is an error notice", async () => {
+  const e = setupEnv({ "install-schedule": { code: 1, stdout: { contract: 1, ok: false, error: "launchctl failed" } } });
+  try {
+    await withPlatform("darwin", async () => {
+      const h = harness({ select: ["macOS Keychain"], input: ["", "https://lab.example.com", ""], custom: [[...typed(TOKEN), "\r"]], confirm: [true, false, true] });
+      await h.cmd.handler("setup", h.ctx);
+      assert.ok(!setupCalls(e).some((c) => c[0] === "add"));
+      assert.ok(h.notes.some((n) => n.l === "error" && /install-schedule/.test(n.m)));
+    });
   } finally { e.done(); }
 });

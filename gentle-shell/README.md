@@ -6,10 +6,10 @@ Unofficial. No model calls, no tokens: the extension only runs the `engram-bridg
 ## Requirements
 
 - Gentle Shell / Pi with extension support.
-- The engine installed and configured: `uv tool install git+https://github.com/manelrv/engram-bridge` (or `pipx install git+https://github.com/manelrv/engram-bridge`), then `engram-bridge init` and `engram-bridge target add …`.
+- The engine installed and configured: `uv tool install git+https://github.com/manelrv/engram-bridge` (or `pipx install git+https://github.com/manelrv/engram-bridge`), then `engram-bridge setup` (guided: main store, target, token, doctor, schedule) or `/engram-route setup` from inside Gentle Shell.
 - Binary lookup: `$ENGRAM_BRIDGE_BIN`, otherwise `engram-bridge` on `PATH`. It is spawned with an argv array, never through a shell, and inherits Pi's environment, so `ENGRAM_BRIDGE_CONFIG` (a non-default config) applies to it too. Queries time out after 30 s (Tab completion of target names after 5 s), `sync` after 15 min.
 
-If the engine is missing, `/engram-route …` answers "engram-bridge not installed". At session start the package stays silent.
+If the engine is missing, `/engram-route …` answers "engram-bridge not installed" with the install command (`uv tool install git+https://github.com/manelrv/engram-bridge`, or pipx) and a pointer to `engram-bridge setup`. At session start the package stays silent.
 
 ## Install
 
@@ -37,6 +37,7 @@ is not verifiable before the repository is public.
 | `/engram-route remove` | `engram-bridge remove <project>` (data is never deleted). |
 | `/engram-route sync` | `engram-bridge run --project <project>`; `sync --all` runs every routed project. |
 | `/engram-route tui` | Interactive panel (see below). Takes no other arguments. |
+| `/engram-route setup` | Guided first run when there is no config (see below). Interactive UI only; takes no other arguments. |
 
 `--project NAME` overrides the current project for status, add, remove, or sync. `--all` is only valid with `sync`, is mutually exclusive with `--project`, and neither flag may be repeated.
 
@@ -63,6 +64,10 @@ A menu loop built on Pi's `select`/`input`/`confirm`/`custom` dialogs. Every act
 - **Add a target**: name, store directory, server URL, then Keychain (macOS: service and optional account) or `secret-tool` attributes (Linux: `KEY=VALUE …`), and the token in a masked input (only `*` is rendered; paste works; Esc cancels). Runs `engram-bridge target add NAME --store DIR --server URL (--token-keychain … | --token-secret-tool …) --token-stdin --json` with the token written to the engine's **stdin only**: it never appears in argv, notices, errors or logs. Nothing is sent until you confirm.
 
 Without an interactive UI (print/JSON mode; RPC has no masked input) it answers with one short notice and calls nothing.
+
+### First run: `/engram-route setup`
+
+Same questions as `engram-bridge setup`, asked with Pi's own prompts. It first runs `engram-bridge list --json`: if a config already exists it says so and offers the Add target flow instead; if the engine reports `config not found` it continues; any other failure is shown and nothing else runs. Then: target name (default `personal`), server URL (required, http(s)), token backend (macOS: Keychain with service `engram-bridge/<name>`; Linux: `secret-tool` with `service=engram-bridge target=<name>`; or no token, for tokenless localhost), and the token in the masked input. After one confirmation it runs `engram-bridge init --json` (no `--source`: the engine uses `$ENGRAM_DATA_DIR` or `~/.engram`) and `engram-bridge target add NAME --server URL <token flags> --token-stdin --json` (no `--store`: the engine defaults to `~/.engram-NAME`), the token on **stdin only**. Then it offers to route the current project to the new target and to install the schedule (`install-schedule --json`). Every reply goes through the same contract 1 validation as the other actions; Esc at any prompt answers `Cancelled.` and makes no further engine call. Without an interactive UI it answers with one short notice.
 
 ### Failure notice at session start
 

@@ -3,16 +3,16 @@
 // The target token is typed in a masked component and sent to the engine on stdin only.
 import { runEngine, PROJECT_RE, TARGET_RE } from "./engine.js";
 
-const NOT_INTERACTIVE = "engram-route tui needs an interactive Pi session (terminal UI).";
-const KEYCHAIN = "macOS Keychain";
-const SECRET_SERVICE = "Secret Service (secret-tool)";
+export const NOT_INTERACTIVE = "engram-route tui needs an interactive Pi session (terminal UI).";
+export const KEYCHAIN = "macOS Keychain";
+export const SECRET_SERVICE = "Secret Service (secret-tool)";
 // Engram's `security -i` path takes no quoting: same safe set as docs/CONTRACT.md for service/account.
-const KEYCHAIN_VALUE_RE = /^[A-Za-z0-9._~+/=:@][A-Za-z0-9._~+/=:@-]*$/;
-const ATTRIBUTE_RE = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*=\S+$/;
-const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
+export const KEYCHAIN_VALUE_RE = /^[A-Za-z0-9._~+/=:@][A-Za-z0-9._~+/=:@-]*$/;
+export const ATTRIBUTE_RE = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*=\S+$/;
+export const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** Masked single-line input. Resolves to the typed string, or null when cancelled. Stars only are ever rendered. */
-function maskedInput(ctx, title) {
+export function maskedInput(ctx, title) {
   return ctx.ui.custom((tui, theme, keybindings, done) => {
     let value = "";
     const is = (data, id, raw) => raw.includes(data) || keybindings?.matches?.(data, id) === true;
@@ -112,7 +112,7 @@ async function ask(ctx, title, placeholder) {
   return String((await ctx.ui.input(title, placeholder)) ?? "").trim();
 }
 
-async function addTarget(ctx, api) {
+export async function addTarget(ctx, api) {
   const bad = (msg) => { ctx.ui.notify(msg, "error"); };
   const name = await ask(ctx, "Target name", "personal");
   if (!name) return;
