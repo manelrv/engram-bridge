@@ -4,6 +4,10 @@ Route selected [Engram](https://github.com/Gentleman-Programming/engram) project
 
 > **Unofficial.** engram-bridge is a community companion tool. It is not affiliated with, endorsed by, or supported by the Engram maintainers.
 
+![The engram-bridge terminal dashboard: a framed BRIDGE banner with the status BRIDGE DEGRADED, a stats card, the Targets list (personal with three projects, client-a with one failed project), the Actions menu and a Main cloud preview.](docs/images/dashboard-full.png)
+
+**New here? Read the [usage guide](docs/guide.md)**: install, add a target, route projects, schedule, the terminal panel and troubleshooting, step by step.
+
 ## Why
 
 An Engram store replicates to **one** cloud. If you keep work memories in a company cloud and personal projects in your own (or one cloud per client), a single store cannot split them. Per-project routing was requested upstream in [Gentleman-Programming/engram#392](https://github.com/Gentleman-Programming/engram/issues/392) and closed as wontfix, so this tool does the routing outside Engram, using only Engram's public CLI.
@@ -25,9 +29,13 @@ Per listed project, `engram-bridge run` does:
 4. `sync --cloud --project` from the target store to the target cloud.
 5. If the import updated existing records, run `cloud upgrade remirror` (see [Limitations](#limitations)); retried on later runs until it succeeds.
 
-A project belongs to at most one target. Everything is driven by one JSON config file ([`docs/guide.md`](docs/guide.md)).
+A project belongs to at most one target. Everything is driven by one JSON config file, `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json` (override with `--config PATH` or `$ENGRAM_BRIDGE_CONFIG`; reference in [`docs/guide.md`](docs/guide.md#configuration-reference)).
+
+In short, think of notebooks: your **main store** is one notebook that Engram can copy to **one** cloud (`engram cloud enroll`). The bridge reads that notebook and copies the projects you list into a **second notebook per target**, which it copies to that target's cloud. A project goes to one place only: the main cloud or one target. The [guide](docs/guide.md#1-the-notebook-model) explains it with a picture.
 
 ## Quick start
+
+Step-by-step version with expected output, scheduling and troubleshooting: **[usage guide](docs/guide.md)**.
 
 Requirements: Python 3.11+, the `engram` CLI 3.x from 3.7 (no prereleases) on `PATH`, a reachable Engram cloud server for each target.
 
@@ -79,9 +87,11 @@ engram-bridge doctor                                   # check engram, servers, 
 engram-bridge install-schedule                         # launchd (macOS) / systemd user timer (Linux), every 30 min
 ```
 
-Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--json` and `--config PATH`. Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command except `tui` accepts `--json` and `--config PATH` (`tui` is for humans: with `--json`, or without a TTY, it is a usage error). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
 ## Terminal panel
+
+![The dashboard on an 80x24 terminal: a one-line header with the sync status, the Targets list with the personal target and its projects, the Actions menu and a one-line Main cloud summary.](docs/images/dashboard-compact.png)
 
 `engram-bridge tui` opens an interactive panel (Python's standard `curses`; macOS and Linux, no extra dependency). It needs a real terminal: without a TTY, or with `--json`, it is a usage error (exit `2`). It lists targets, their projects and each project's last run (ok / FAILED, time, new/updated/skipped, pending remirror, error), and every action goes through the same commands and guards as the command line:
 
@@ -93,7 +103,7 @@ Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log 
 | `A` | add a typed project name to the selected target (validated like `add`) |
 | `r` | remove the selected project from its target (asks to confirm; no data is deleted) |
 | `m` | move the selected project to another target (remove + add; restored if the add is refused) |
-| `t` | add a target: name, store, server, Keychain service (macOS) or `secret-tool` attributes (Linux) and a masked token, stored with `--token-stdin` |
+| `t` | add a target: name, store, server, Keychain service and account (macOS) or `secret-tool` attributes (Linux) and a masked token, stored with `--token-stdin` |
 | `c` | Main cloud: a read-only panel listing every enrolled project of the main store (`◇`), unknown ones (`?`) and the local-only count (`j`/`k` scroll, `Esc`/`q` close); uses the data already loaded, never calls Engram |
 | `d` | doctor checks |
 | `l` | tail of the scheduled-run log (launchd log file on macOS, user journal on Linux) |
@@ -106,13 +116,13 @@ The home screen is an Engram-style dashboard, top to bottom: a framed banner (`�
 
 The look is the Rosé Pine palette of the Engram and Gentle AI terminal tools. On a 256-colour terminal the screen is painted with the palette's dark background (panels one shade lighter): exact colours when the terminal can redefine them, the nearest xterm-256 colours otherwise. With 8 colours, or none, nothing is painted (your terminal's own background; bold/dim/reverse only without colour). With a non-UTF-8 locale it draws ASCII (`>`, `+`, `x`, `|`, `-`, a plain `BRIDGE` banner).
 
-The banner and the stats card need 36 rows and 60 columns. On a smaller terminal (80x24 included) the header is one line (`⇄ engram-bridge  SYNC: OK n/m` and the config path) and the stats sit inline on the **Targets** heading, so the targets list and the menu stay visible; the Targets list scrolls (`n/m` shows the cursor position) and the menu is hidden only when there is no room left for it.
+The banner and the stats card need at least 39 rows and 77 columns (the terminal's own margin included). On a smaller terminal (80x24 included) the header is one line (`⇄ engram-bridge  SYNC: OK n/m` and the config path) and the stats sit inline on the **Targets** heading, so the targets list and the menu stay visible; the Targets list scrolls (`n/m` shows the cursor position) and the menu is hidden only when there is no room left for it.
 
 Projects you route are never picked from a list: you add the current directory's project or type a name. Under the Targets and the Actions menu, a dimmed, read-only **Main cloud** section previews up to 5 of the main store's projects that are enrolled in Engram's own cloud (`◇`, `#` in ASCII; `?` when unknown), then `…and n more • c: view all`, and how many are local-only; `c` opens the full list. They are managed by Engram (`engram cloud enroll`), not by engram-bridge; the section is read with `engram-bridge source` at startup and on `g`, and is never selectable. On small terminals it is the one line `Main cloud (Engram): n enrolled • m local-only • c: view`.
 
 ## Gentle Shell
 
-A Gentle Shell (Pi) package adds `/engram-route` (list, add, remove, sync, plus a warning at session start when a sync failed). It only runs the `engram-bridge` CLI; no model calls, no tokens.
+A Gentle Shell (Pi) package adds `/engram-route` (list, add, remove, sync, an interactive `/engram-route tui` panel, plus a warning at session start when a sync failed). It only runs the `engram-bridge` CLI; no model calls, no tokens.
 
 ```bash
 gentle-shell install git:github.com/manelrv/engram-bridge

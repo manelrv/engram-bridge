@@ -1,13 +1,13 @@
 # engram-route — Gentle Shell package for engram-bridge
 
 Manage [engram-bridge](../README.md) routing from inside Gentle Shell (Pi) with `/engram-route`.
-Unofficial. No model calls, no tokens: the extension only runs the `engram-bridge` CLI and shows its output.
+Unofficial. No model calls, no tokens: the extension only runs the `engram-bridge` CLI and shows its output. New to engram-bridge? Start with the [usage guide](../docs/guide.md).
 
 ## Requirements
 
 - Gentle Shell / Pi with extension support.
 - The engine installed and configured: `uv tool install git+https://github.com/manelrv/engram-bridge` (or `pipx install git+https://github.com/manelrv/engram-bridge`), then `engram-bridge init` and `engram-bridge target add …`.
-- Binary lookup: `$ENGRAM_BRIDGE_BIN`, otherwise `engram-bridge` on `PATH`. It is spawned with an argv array, never through a shell.
+- Binary lookup: `$ENGRAM_BRIDGE_BIN`, otherwise `engram-bridge` on `PATH`. It is spawned with an argv array, never through a shell, and inherits Pi's environment, so `ENGRAM_BRIDGE_CONFIG` (a non-default config) applies to it too. Queries time out after 30 s, `sync` after 15 min.
 
 If the engine is missing, `/engram-route …` answers "engram-bridge not installed". At session start the package stays silent.
 
@@ -22,6 +22,8 @@ gentle-shell install git:github.com/manelrv/engram-bridge   # or: pi install git
 gentle-shell install /path/to/engram-bridge                 # local checkout (repository root)
 pi -e /path/to/engram-bridge                                # try for one run
 ```
+
+To remove it: `gentle-shell remove git:github.com/manelrv/engram-bridge` (the same source you installed).
 
 Verified with a real `pi install <repo root>` into a throwaway `PI_CODING_AGENT_DIR`: `/engram-route` is registered. The `git:` source
 is not verifiable before the repository is public.
@@ -57,7 +59,7 @@ v1 validation (contract 1, `ok === true`), as the subcommands above; Esc leaves 
 - **Status**: the routed table (targets → projects → last run), the `doctor` checks, and a read-only **Main cloud — managed by Engram (engram cloud enroll)** block: the main store's enrolled projects, unknown ones marked `?`, and `n local-only`, from `engram-bridge source --json` (same v1 validation: `contract 1`, `ok === true`, valid project names, numeric counts). Any failure or malformed reply shows the single line `main cloud: unavailable`, never text from the reply. The bridge does not manage these projects; plain `/engram-route` output is unchanged.
 - **Sync a project** / **Sync all**.
 - **Add a project to a target**: pick a routed project, the current directory's project (`engram-bridge project`) or type a name (validated like the CLI), then a target.
-- **Remove a project**, **Move a project** (remove, then add; a failed remove never adds).
+- **Remove a project**, **Move a project** (remove, then add; a failed remove never adds, and if the add is refused the project is put back in its original target).
 - **View log**: the last 50 lines of the scheduled-run log (`engram-bridge log --json`: redacted by the engine, control characters removed; an empty log is reported as such).
 - **Add a target**: name, store directory, server URL, then Keychain (macOS: service and optional account) or `secret-tool` attributes (Linux: `KEY=VALUE …`), and the token in a masked input (only `*` is rendered; paste works; Esc cancels). Runs `engram-bridge target add NAME --store DIR --server URL (--token-keychain … | --token-secret-tool …) --token-stdin --json` with the token written to the engine's **stdin only**: it never appears in argv, notices, errors or logs. Nothing is sent until you confirm.
 
