@@ -44,10 +44,23 @@ Requirements: Python 3.11+, the `engram` CLI 3.x from 3.7 (no prereleases) on `P
 uv tool install git+https://github.com/manelrv/engram-bridge
 #    or: pipx install git+https://github.com/manelrv/engram-bridge
 
+# 2. guided setup (interactive terminal)
+engram-bridge setup
+```
+
+`setup` asks for each value with its default in brackets (press Enter to accept): the main store (`$ENGRAM_DATA_DIR` or `~/.engram`, which must already hold an Engram store), the target name, its server URL and store directory (`~/.engram-NAME`), then the token (read hidden and stored in the macOS Keychain or with `secret-tool`, never on a command line). It then runs `doctor`, offers to route the current directory's project and to install the schedule, and prints what to run next. Ctrl-C at any prompt aborts and tells you what was already done. `engram-bridge tui` with no config runs `setup` first. `setup` needs a terminal; without one (or with `--json`) it exits `2`.
+
+### Manual, scriptable alternative
+
+`setup` only calls the commands below, so scripts and CI can run them directly:
+
+```bash
 # 2. create the config; the source is the store your agents write to
+#    (--source defaults to $ENGRAM_DATA_DIR, else ~/.engram, and the command prints which)
 engram-bridge init --source ~/.engram
 
 # 3. store the target's token (below), then register the target
+#    (--store defaults to ~/.engram-NAME)
 ```
 
 `target add` also points the target store at its server (`engram cloud config --server URL`, run with a sanitized environment and no token) and checks the result; pass `--no-configure-store` to skip that. Engram sends bearer tokens only over `https://`, so a target with a token needs an `https://` server (plain `http://` is accepted only for token-less servers on `localhost` or `127.0.0.1`).

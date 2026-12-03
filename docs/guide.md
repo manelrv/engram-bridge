@@ -6,12 +6,13 @@ All names, servers and paths below are placeholders (`personal`, `https://memory
 
 ## Quick path
 
+0. **Fastest:** [install](#2-install), then run [`engram-bridge setup`](#guided-setup) and answer the prompts. Steps 1-4 below are what it does for you, and stay the scriptable alternative.
 1. [Install](#2-install) the tool and [create the config](#3-create-the-config).
 2. [Add a target](#4-add-a-target-and-store-its-token): a second store plus its cloud server and token.
 3. [Route a project](#5-route-projects) and [run the bridge](#6-run-it).
 4. [Schedule it](#7-schedule-it) and [check its health](#8-check-health) now and then.
 
-Prefer menus to commands? Once a config exists, `engram-bridge tui` covers syncing, adding, removing and moving projects, adding a target, doctor, the log and the main cloud view ([terminal panel](#9-the-terminal-panel)). `init`, `install-schedule` and uninstalling stay on the command line.
+Prefer menus to commands? `engram-bridge tui` with no config runs `setup` first; once a config exists it covers syncing, adding, removing and moving projects, adding a target, doctor, the log and the main cloud view ([terminal panel](#9-the-terminal-panel)). `install-schedule` and uninstalling stay on the command line (`init` is done by `setup`).
 
 ## 1. The notebook model
 
@@ -58,18 +59,35 @@ engram-bridge version     # engram-bridge 0.1.0 (supported Engram >=3.7,<4)
 engram version            # must be inside that range
 ```
 
+### Guided setup
+
+```bash
+engram-bridge setup
+```
+
+Plain prompts, each with its default in brackets (Enter accepts it):
+
+1. **Main store**: `$ENGRAM_DATA_DIR` or `~/.engram`. It must already be an Engram store (it holds `engram.db`); otherwise `setup` explains and asks again. If a config already exists, this step is skipped and `setup` says so.
+2. **Target**: name (`personal`), server URL (required; `https://`, or `http://` only for a token-less `localhost`), store directory (`~/.engram-NAME`).
+3. **Token**: macOS Keychain (service `engram-bridge/NAME`, account `$USER`) or, on Linux, Secret Service (`service=engram-bridge target=NAME`); answer `none` for a token-less localhost server. The token is typed hidden and stored through the same code path as `target add --token-stdin`, with all its guards (empty or control-character tokens, an item another target already uses, one line); it never reaches a command line, the output or the config.
+4. **Checks**: `doctor` runs and is shown.
+5. **Optional**: route the current directory's project (default no) and install the schedule (default yes).
+6. **Summary** and the next commands (`engram-bridge tui`, `/engram-route`).
+
+Ctrl-C (or EOF) at any prompt aborts cleanly and states which steps were already completed; nothing else is written. A refused step (for example a token that fails a guard) prints its error and exits with the usual code. `setup` needs a TTY; without one, or with `--json`, it exits `2`. It is for people: scripts use the commands below.
+
 ## 3. Create the config
 
 ```bash
 engram-bridge init --source ~/.engram
-# created /home/you/.config/engram-bridge/config.json
+# created /home/you/.config/engram-bridge/config.json (source store: ~/.engram)
 ```
 
-`init` refuses to overwrite an existing file. The path is `--config PATH`, else `$ENGRAM_BRIDGE_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json`. Edit it with `engram-bridge` commands; hand edits are validated on every load.
+`--source` is optional: it defaults to `$ENGRAM_DATA_DIR`, else `~/.engram`, and the command says which it used. `init` refuses to overwrite an existing file. The path is `--config PATH`, else `$ENGRAM_BRIDGE_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json`. Edit it with `engram-bridge` commands; hand edits are validated on every load.
 
 ## 4. Add a target and store its token
 
-A target needs a **store directory** (the bridge creates it), the **https server URL** of its Engram cloud, and a **token** from that server. Pick **one** way to keep the token; it never goes on a command line, into the config or into a log.
+A target needs a **store directory** (the bridge creates it; `--store` defaults to `~/.engram-NAME`), the **https server URL** of its Engram cloud, and a **token** from that server. Pick **one** way to keep the token; it never goes on a command line, into the config or into a log.
 
 **a) Let engram-bridge store it** (token piped on stdin, saved in the Keychain on macOS or with `secret-tool` on Linux, then read back to verify):
 
@@ -180,7 +198,7 @@ launchd agent (macOS) or systemd user timer (Linux). Unit files hold no tokens; 
 | Command | Shows |
 |---|---|
 | `engram-bridge status` | Last result per project: `personal/notes: ok at 2026-12-03T09:30:12+01:00`, `client-a/billing-api: FAILED (context deadline exceeded) at …`, `[remirror pending]`, `never run`. |
-| `engram-bridge doctor` | Environment checks, one per line as `[ok\|warn\|fail] check-id (target): message`: engram binary and version, config, stores, server, `/health`, token, enrollment, schedule. |
+| `engram-bridge doctor` | Environment checks, one per line as `[ok\|warn\|fail] check-id (target): message`: engram binary and version, `ENGRAM_*` environment overrides (a warning that names them), config, stores, server, `/health`, token, enrollment, schedule. |
 | `engram-bridge log [--lines N]` | Redacted tail of the scheduled-run log (macOS: `~/Library/Logs/engram-bridge.log`; Linux: the user journal), 50 lines by default, 1-500. |
 | `engram-bridge source` | Read-only list of the **main** store's projects: which are enrolled in Engram's own cloud, which are unknown, and only a count of how many are routed by the bridge and how many are local-only. Managed by Engram (`engram cloud enroll`), not by engram-bridge. |
 
