@@ -48,6 +48,13 @@ Engram keeps your memories in a **store** (a data directory) and can replicate *
 | Pending remirror | Set when an import updated existing records; retried on every run until it succeeds. |
 | State | `state.json` next to the config: last result per project and pending remirrors. Mode 0600. |
 
+### The same project on several machines
+
+The bridge copies in **one direction only**: main store → target store → target cloud. It never writes the main store, so memories that another machine pushed to the target cloud do not reach the agents of this machine through the bridge.
+
+- **The other machine has no main cloud of its own** (a personal laptop, a VM): do not route the project there. Point that machine's Engram at your target cloud (`engram cloud config --server URL`, with its token), enroll the project (`engram cloud enroll PROJECT`) and sync it with `engram sync --cloud --project PROJECT`, or with Engram's background autosync (`ENGRAM_CLOUD_AUTOSYNC=1` plus `ENGRAM_CLOUD_SERVER` and `ENGRAM_CLOUD_TOKEN` for its daemon). That sync goes both ways: it also brings down what other machines pushed.
+- **Both machines have a main store that replicates elsewhere** (for example two work laptops): route the project on each machine; each one pushes its own memories, but neither pulls the other's into its main store. Bringing them back is planned for a later version as an opt-in per target.
+
 ## 2. Install
 
 Requirements: Python 3.11+, the `engram` CLI 3.x from 3.7 on `PATH`, and a reachable Engram cloud server per target.

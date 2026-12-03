@@ -173,6 +173,7 @@ A project you route before Engram has saved anything for it is **waiting**, not 
 
 ## Limitations
 
+- **One direction only.** Main store → target cloud. The bridge never writes your main store, so memories another machine pushed to the target cloud are not brought back to this machine's agents. See [the same project on several machines](docs/guide.md#the-same-project-on-several-machines).
 - **Deletes are not propagated.** Hard-deleted observations and deleted prompts are not removed from the target. `remove` never deletes data either.
 - **Revision history is not propagated.** Only current records travel through export/import.
 - **Updates cost a full re-push.** When an import updates existing records, `remirror` re-pushes a full project chunk to the target cloud.
