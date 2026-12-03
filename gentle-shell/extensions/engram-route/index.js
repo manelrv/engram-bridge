@@ -93,7 +93,7 @@ const validTargets = (targets, objectsProjects) => Array.isArray(targets) && tar
 const optional = (v, type) => v == null || typeof v === type;
 const validRecord = (r) => typeof r.ok === "boolean"
   && ["imported", "updated", "skipped"].every((k) => optional(r[k], "number"))
-  && optional(r.pending_remirror, "boolean") && optional(r.error, "string");
+  && optional(r.pending_remirror, "boolean") && optional(r.error, "string") && optional(r.waiting, "boolean");
 const validLastRun = (lr) => lr === null || lr === undefined
   || (typeof lr === "object" && validRecord(lr) && optional(lr.time, "string"));
 
@@ -101,6 +101,7 @@ const validLastRun = (lr) => lr === null || lr === undefined
 // The cause of a multi-line error is on its last non-empty line.
 const lastLine = (s) => String(s).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
 const lastRunText = (lr, withError = false) => lr == null ? "never"
+  : lr.waiting === true ? `waiting (no memories yet) ${clean(lr.time, 25)}`
   : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lastLine(lr.error), 300)}` : ""}`;
 
 function table(rows) {
@@ -137,8 +138,8 @@ async function showStatus(parsed, ctx, withError = false) {
 
 async function mutate(verb, argv, okMessage, ctx) {
   const r = await runEngine(argv, QUERY_TIMEOUT_MS);
-  const ok = r.code === 0 && r.json?.ok === true;
-  if (ok) ctx.ui.notify(okMessage, "info");
+  const ok = r.code === 0 && r.json?.ok === true && optional(r.json.warning, "string");
+  if (ok) ctx.ui.notify(r.json.warning ? `${okMessage}\n${clean(r.json.warning)}` : okMessage, "info");
   else ctx.ui.notify(engineError(r, verb), "error");
   return ok;
 }
@@ -159,7 +160,7 @@ async function sync(parsed, ctx) {
   }
   if (r.code === 0 && r.json.ok !== true) return ctx.ui.notify("engram-bridge sync returned an unexpected result", "error");
   if (results.length === 0) return ctx.ui.notify("Nothing to sync (no routed projects matched).", r.code === 0 ? "info" : "error");
-  const lines = results.map((x) => x.ok === true
+  const lines = results.map((x) => x.waiting === true ? `${x.target}/${x.project}: waiting (no memories yet)` : x.ok === true
     ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)`
     : `${x.target}/${x.project}: FAILED${x.pending_remirror ? " (remirror pending)" : ""} — ${clean(x.error) || "unknown error"}`);
   const prefix = r.code === 0 ? "Sync ok" : r.code === 3 ? "Sync refused (safety check)" : "Sync finished with failures";

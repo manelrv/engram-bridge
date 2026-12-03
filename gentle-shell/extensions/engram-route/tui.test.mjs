@@ -802,3 +802,31 @@ test("setup: engine refusing a non-initialized store shows its error and stops",
     assert.deepEqual(setupCalls(e).map((c) => c[0]), ["list", "init"]);
   } finally { e.done(); }
 });
+
+test("panel Status shows a waiting project as 'waiting (no memories yet)'", async () => {
+  const status = structuredClone(STATUS);
+  status.targets[0].projects[0].last_run = { time: "2026-12-02T10:29:10+01:00", ok: true, imported: 0, updated: 0, skipped: 0, pending_remirror: false, error: null, waiting: true };
+  const e = env({ status: { stdout: status } });
+  try {
+    const h = harness({ select: ["Status"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.match(h.notes[0].m, /alpha\s+waiting \(no memories yet\) 2026-12-02T10:29:10\+01:00/);
+    assert.doesNotMatch(h.notes[0].m, /FAILED/);
+  } finally { e.done(); }
+});
+
+test("panel add shows the engine's warning; a plain add notice is unchanged", async () => {
+  const warning = "gamma has no memories in the main store yet; engram-bridge will copy it once it has some";
+  const e = env({ add: { stdout: { contract: 1, ok: true, warning } } });
+  try {
+    const h = harness({ select: ["Add a project", "Current directory", "client-b"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.ok(h.notes.some((n) => n.l === "info" && n.m === `Project 'gamma' now routes to 'client-b'. Run /engram-route sync to push now.\n${warning}`));
+  } finally { e.done(); }
+  const e2 = env();
+  try {
+    const h = harness({ select: ["Add a project", "Current directory", "client-b"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.deepEqual(h.notes.map((n) => n.m), ["Project 'gamma' now routes to 'client-b'. Run /engram-route sync to push now."]);
+  } finally { e2.done(); }
+});

@@ -39,6 +39,8 @@ is not verifiable before the repository is public.
 | `/engram-route tui` | Interactive panel (see below). Takes no other arguments. |
 | `/engram-route setup` | Guided first run when there is no config (see below). Interactive UI only; takes no other arguments. |
 
+A project without memories in the main store yet is shown as `waiting (no memories yet)` (the optional boolean `waiting`; never a failure, no startup notice), and an `add` reply's optional string `warning` is shown after the confirmation; a non-boolean `waiting` or non-string `warning` is rejected like any malformed reply.
+
 `--project NAME` overrides the current project for status, add, remove, or sync. `--all` is only valid with `sync`, is mutually exclusive with `--project`, and neither flag may be repeated.
 
 **Current project rule:** `--project NAME` uses the given name and `sync --all` does not need a project lookup. Otherwise,

@@ -601,3 +601,82 @@ test("plain status of a failed last run with an error is byte-identical to the b
     ]);
   } finally { e.done(); }
 });
+
+// S14: projects without memories yet (waiting) and the add warning.
+const WAITING_RUN = { time: "2026-12-02T10:29:10+01:00", ok: true, imported: 0, updated: 0, skipped: 0, pending_remirror: false, error: null, waiting: true };
+
+test("status shows a waiting project as 'waiting (no memories yet)', not failed or never", async () => {
+  const status = structuredClone(STATUS);
+  status.targets[0].projects[0].last_run = WAITING_RUN;
+  const e = env({ status: { stdout: status } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx());
+    assert.match(notes[0].m, /personal  \* alpha  waiting \(no memories yet\) 2026-12-02T10:29:10\+01:00/);
+    assert.doesNotMatch(notes[0].m, /FAILED/);
+    assert.equal(notes[0].l, "info");
+  } finally { e.done(); }
+});
+
+test("sync reports a waiting project and stays a success", async () => {
+  const run = { stdout: { contract: 1, ok: true, results: [{ target: "personal", project: "alpha", ok: true, waiting: true, imported: 0, updated: 0, skipped: 0, remirrored: false, pending_remirror: false, error: null }] } };
+  const e = env({ run });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("sync", ctx("/x/alpha"));
+    assert.deepEqual(notes, [{ l: "info", m: "Sync ok\npersonal/alpha: waiting (no memories yet)" }]);
+  } finally { e.done(); }
+});
+
+test("session_start: a waiting project is not a problem", async () => {
+  const status = structuredClone(STATUS);
+  status.targets[0].projects[0].last_run = WAITING_RUN;
+  const e = env({ status: { stdout: status } });
+  try {
+    const { handlers, notes, ctx } = load();
+    handlers.session_start({}, ctx());
+    await settled();
+    assert.deepEqual(notes, []);
+  } finally { e.done(); }
+});
+
+test("waiting must be a boolean and warning a string, otherwise the reply is rejected", async () => {
+  const bad = structuredClone(STATUS);
+  bad.targets[0].projects[0].last_run = { ...WAITING_RUN, waiting: "yes" };
+  const e = env({
+    status: { stdout: bad },
+    run: { stdout: { contract: 1, ok: true, results: [{ target: "personal", project: "alpha", ok: true, waiting: 1, imported: 0, updated: 0, skipped: 0, error: null }] } },
+    add: { stdout: { contract: 1, ok: true, warning: 7 } },
+  });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("--project alpha", ctx());
+    await cmd.handler("sync --project alpha", ctx());
+    await cmd.handler("add client-b --project gamma", ctx());
+    assert.deepEqual(notes.map((n) => [n.l, n.m]), [
+      ["error", "engram-bridge status returned an unexpected result"],
+      ["error", "engram-bridge sync returned an unexpected result"],
+      ["error", "engram-bridge add returned no verifiable result"],
+    ]);
+  } finally { e.done(); }
+});
+
+test("add shows the engine's warning after the confirmation; without one the notice is byte-identical", async () => {
+  const warning = "gamma has no memories in the main store yet; engram-bridge will copy it once it has some";
+  const e = env({ add: { stdout: { contract: 1, ok: true, warning } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add client-b --project gamma", ctx());
+    assert.deepEqual(notes, [{ l: "info", m: `Project 'gamma' now routes to 'client-b'. Run /engram-route sync to push now.\n${warning}` }]);
+  } finally { e.done(); }
+  const e2 = env({ add: { stdout: { contract: 1, ok: true } }, run: { stdout: { contract: 1, ok: true, results: [{ target: "personal", project: "alpha", ok: true, imported: 1, updated: 0, skipped: 2, remirrored: false, pending_remirror: false, error: null }] } } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("add client-b --project gamma", ctx());
+    await cmd.handler("sync --project alpha", ctx());
+    assert.deepEqual(notes, [
+      { l: "info", m: "Project 'gamma' now routes to 'client-b'. Run /engram-route sync to push now." },
+      { l: "info", m: "Sync ok\npersonal/alpha: ok (1 new, 0 upd, 2 skip)" },
+    ]);
+  } finally { e2.done(); }
+});
