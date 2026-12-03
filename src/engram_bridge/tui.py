@@ -15,14 +15,16 @@ import unicodedata
 from contextlib import redirect_stderr, redirect_stdout
 from typing import NamedTuple
 
-from . import cli, schedule
+from . import __version__, cli, schedule
 from . import config as cfgmod
 
 LOG_LINES = 200
 
-# Rose Pine, as used by the engram and gentle-ai TUIs. The terminal keeps its own background.
-PALETTE = {"lavender": "c4a7e7", "mauve": "ebbcba", "teal": "9ccfd8", "red": "eb6f92", "yellow": "f1ca93",
-           "subtext": "908caa", "overlay": "6e6a86"}
+# Rose Pine, as used by the engram and gentle-ai TUIs. With 256 colours the screen is painted with `base` (panels
+# with `surface`); with fewer colours the terminal keeps its own background.
+PALETTE = {"base": "191724", "surface": "1f1d2e", "text": "e0def4", "lavender": "c4a7e7", "mauve": "ebbcba",
+           "blue": "31748f", "teal": "9ccfd8", "red": "eb6f92", "yellow": "f1ca93", "subtext": "908caa",
+           "overlay": "6e6a86"}
 
 # role: (palette colour, extra attrs with colours, 8-colour fallback or None = terminal default, attrs without
 # colours). Colour never carries a state alone: every status also has a glyph or a word.
@@ -38,12 +40,28 @@ ROLES = {
     "idle": ("subtext", "A_ITALIC", None, "A_DIM"),
     "muted": ("subtext", "", None, "A_DIM"),
     "border": ("overlay", "", None, "A_DIM"),
-    "text": (None, "", None, ""),
+    "text": ("text", "", None, ""),
+    "num": ("teal", "A_BOLD", "COLOR_CYAN", "A_BOLD"),
+    "band_blue": ("blue", "A_BOLD", "COLOR_BLUE", "A_BOLD"),
 }
+
+# BRIDGE in 4-row block letters, joined by two spaces.
+FONT = {
+    "B": ("████▄", "█▄▄▄▀", "█   █", "████▀"),
+    "R": ("████▄", "█▄▄▄▀", "█  ▀▄", "█   █"),
+    "I": ("███", "▄█▄", " █ ", "███"),
+    "D": ("████▄", "█   █", "█   █", "████▀"),
+    "G": ("▄████", "█    ", "█  ▀█", "▀███▀"),
+    "E": ("█████", "█▄▄▄ ", "█    ", "█████"),
+}
+BANNER = tuple("  ".join(FONT[c][i] for c in "BRIDGE") for i in range(4))
+BANDS = ("section", "title", "band_blue", "num")  # pink, lavender, blue, teal
 UNICODE = {"cursor": "\u25b8 ", "ok": "\u2713", "fail": "\u2717", "warn": "!", "sep": " \u2022 ", "rule": "\u2500",
-           "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026"}
+           "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026",
+           "dbox": ("\u2554", "\u2557", "\u255a", "\u255d", "\u2551", "\u2550"), "swap": "\u21c4", "dash": "\u2014",
+           "banner": BANNER}
 ASCII = {"cursor": "> ", "ok": "+", "fail": "x", "warn": "!", "sep": " | ", "rule": "-", "box": ("+", "+", "+", "+", "|"),
-         "more": "..."}
+         "more": "...", "dbox": ("+", "+", "+", "+", "|", "="), "swap": "<>", "dash": "-", "banner": ("BRIDGE",)}
 SEP = " \u2022 "  # the separator wrap_help measures; ASCII mode draws " | " (same width)
 
 
@@ -71,13 +89,16 @@ def _attrs(curses, spec):
 
 
 class Theme:
-    """Role -> curses attribute. Built once per run from what the terminal can do: exact Rose Pine when it can
-    redefine colours, the nearest xterm-256 colours when it has 256, the 8 basic colours when it has 8, bold, dim
-    and reverse when it has no colours."""
+    """Role -> curses attribute (on the base colour; `surface=True` gives the panel variant). Built once per run from
+    what the terminal can do: exact Rose Pine when it can redefine colours, the nearest xterm-256 colours when it has
+    256 (and then the screen is painted: `painted`), the 8 basic colours when it has 8, bold, dim and reverse when it
+    has no colours."""
 
     def __init__(self, curses):
         self.mode = "none"
+        self.painted = False
         self.attrs = {}
+        self.panel = self.attrs
         try:
             colours = curses.has_colors()
         except curses.error:
@@ -91,19 +112,28 @@ class Theme:
             total = getattr(curses, "COLORS", 0)
             self.mode = "256" if total >= 256 else "8" if total >= 8 else "none"
         if self.mode == "none":
-            self.attrs = {role: _attrs(curses, spec[3]) for role, spec in ROLES.items()}
+            self.attrs = self.panel = {role: _attrs(curses, spec[3]) for role, spec in ROLES.items()}
             return
-        ids = self._colour_ids(curses) if self.mode == "256" else {}
+        self.painted = self.mode == "256"
+        ids = self._colour_ids(curses) if self.painted else {}
+        base = ids["base"] if self.painted else background
+        card = ids["surface"] if self.painted else background
+        self.panel = {}
         pairs = {}
+
+        def pair(fg, bg):
+            if (fg, bg) not in pairs:
+                pairs[(fg, bg)] = len(pairs) + 1
+                curses.init_pair(pairs[(fg, bg)], fg, bg)
+            return curses.color_pair(pairs[(fg, bg)])
+
         for role, (name, extra, basic, plain) in ROLES.items():
-            colour = ids.get(name) if self.mode == "256" else (getattr(curses, basic) if basic else None)
+            colour = ids.get(name) if self.painted else (getattr(curses, basic) if basic else None)
             if colour is None:  # the terminal's own foreground
-                self.attrs[role] = _attrs(curses, extra if self.mode == "256" else plain)
+                self.attrs[role] = self.panel[role] = _attrs(curses, plain)
                 continue
-            if colour not in pairs:
-                pairs[colour] = len(pairs) + 1
-                curses.init_pair(pairs[colour], colour, background)
-            self.attrs[role] = curses.color_pair(pairs[colour]) | _attrs(curses, extra)
+            self.attrs[role] = pair(colour, base) | _attrs(curses, extra)
+            self.panel[role] = pair(colour, card) | _attrs(curses, extra)
 
     @staticmethod
     def _colour_ids(curses):
@@ -126,14 +156,14 @@ class Theme:
                 slot += 1
         return ids
 
-    def attr(self, role):
-        return self.attrs[role]
+    def attr(self, role, surface=False):
+        return (self.panel if surface else self.attrs)[role]
 
 
 def glyphs(encoding=None):
     """Unicode glyphs when the locale can encode them, ASCII otherwise."""
     try:
-        "\u25b8\u2713\u2717\u2022\u2500\u256d\u2026".encode(encoding or locale.getpreferredencoding(False))
+        "\u25b8\u2713\u2717\u2022\u2500\u256d\u2026\u21c4\u2550\u2588\u2014".encode(encoding or locale.getpreferredencoding(False))
         return UNICODE
     except (UnicodeEncodeError, LookupError):
         return ASCII
@@ -331,9 +361,13 @@ class Model:
                                                     c["message"])) for c in doc["checks"]]
 
 
-HELP_ITEMS = ("j/k: navigate", "s: sync selected", "S: sync all", "a: add current dir project",
-              "A: add typed project", "r: remove", "m: move", "t: add target", "d: doctor", "l: log", "g: refresh",
-              "q: quit")
+HELP_ITEMS = ("j/k: navigate", "tab: focus", "enter: select", "s: sync", "S: sync all", "q: quit")
+# The Actions menu: label and the letter key it runs (Enter runs the same code path as the letter).
+ACTIONS = (("Sync selected", "s"), ("Sync all", "S"), ("Add current dir project", "a"), ("Add typed project", "A"),
+           ("Remove", "r"), ("Move", "m"), ("Add target", "t"), ("Doctor", "d"), ("Log", "l"), ("Refresh", "g"),
+           ("Quit", "q"))
+FULL_ROWS, FULL_COLS = 36, 60  # the banner and the stats card need this room; below it the header is one line
+BANNER_WIDTH = 76
 HELP = SEP.join(HELP_ITEMS)
 
 
@@ -357,6 +391,9 @@ def wrap_help(width):
     return tuple(lines + [current])
 
 
+_CANVAS = 0  # the attribute of the painted base colour (0: nothing painted); what a cell without a style gets
+
+
 def _put(scr, y, x, text, n, attr=0):
     """addnstr clipped to the screen. Never raises: a too-small or just-resized terminal must not crash the panel."""
     import curses
@@ -365,7 +402,7 @@ def _put(scr, y, x, text, n, attr=0):
         return
     text = text[:max(0, min(n, w - x - (1 if y == h - 1 else 0)))]
     try:
-        scr.addnstr(y, x, text, len(text.encode("utf-8", "replace")), attr)  # curses counts bytes, not characters
+        scr.addnstr(y, x, text, len(text.encode("utf-8", "replace")), attr or _CANVAS)  # curses counts bytes
     except curses.error:
         pass
 
@@ -379,6 +416,11 @@ def _seg(scr, y, x, text, attr=0):
 def _fit(text, room, more):
     """`text` cut to `room` columns, ending in `more` when it was cut."""
     return text if len(text) <= room else text[:max(0, room - len(more))] + more[:room]
+
+
+def _tail(text, room, more):
+    """`text` cut from the left to `room` columns, starting with `more` when it was cut (a path keeps its end)."""
+    return text if len(text) <= room else more[:room] + text[len(text) - max(0, room - len(more)):]
 
 
 def _clear_row(scr, y):
@@ -501,6 +543,7 @@ def _show(scr, curses, title, lines, checks=False):
     while True:
         h, w = scr.getmaxyx()
         scr.erase()
+        _paint(scr, look)
         _box(scr, look, 0, h - 1, title, "j/k: scroll%sq: back" % look.g["sep"])
         for i, line in enumerate(lines[top:top + max(0, h - 2)]):
             found = _check_line(look, line) if checks else None
@@ -581,15 +624,16 @@ def short_time(text):
     return str(text)[5:16].replace("T", " ")
 
 
-def _draw_row(scr, look, row, y, selected, name_width):
+def _draw_row(scr, look, row, y, selected, name_width, focused=True):
     th, g = look.theme, look.g
     w = scr.getmaxyx()[1]
-    x = _seg(scr, y, 0, g["cursor"] if selected else "  ", th.attr("selected") if selected else 0)
+    mark = "selected" if focused else "muted"  # the cursor of the section that has no focus is dimmed
+    x = _seg(scr, y, 0, g["cursor"] if selected else "  ", th.attr(mark) if selected else 0)
     if row.kind == "target":
-        x = _seg(scr, y, x, clean(row.target), th.attr("selected" if selected else "section"))
+        x = _seg(scr, y, x, clean(row.target), th.attr(mark if selected else "section"))
         _seg(scr, y, x, "  " + row.server, th.attr("muted"))
         return
-    x = _seg(scr, y, x + 2, clean(row.project).ljust(name_width), th.attr("selected" if selected else "text"))
+    x = _seg(scr, y, x + 2, clean(row.project).ljust(name_width), th.attr(mark if selected else "text"))
     run = row.run
     if not run:
         _seg(scr, y, x + 2, "never run", th.attr("idle"))
@@ -611,30 +655,237 @@ def _draw_row(scr, look, row, y, selected, name_width):
     _seg(scr, y, x, _fit(detail, end - x - 2, g["more"]), th.attr(role))
 
 
-def _render(scr, look, model, cursor, message, tone):
-    """Draw one frame. Returns False (and draws only the message) when the terminal is too small. No I/O here."""
+class Stats(NamedTuple):
+    targets: int
+    projects: int
+    ok: int
+    failed: int
+    pending: int
+
+
+STAT_LABELS = (("targets", "target"), ("projects routed", "project routed"), ("ok", "ok"), ("failed", "failed"),
+               ("pending remirror", "pending remirror"))
+
+
+def stats_of(model):
+    """Counts from the last-run data the model already holds (never from doctor)."""
+    runs = [p["last_run"] for t in model.targets for p in t["projects"]]
+    done = [r for r in runs if r]
+    return Stats(len(model.targets), len(runs), sum(1 for r in done if r["ok"]),
+                 sum(1 for r in done if not r["ok"]), sum(1 for r in done if r["pending_remirror"]))
+
+
+def stat_lines(stats):
+    """(number, label) per stats line: zero counts are left out except targets and projects."""
+    return [(n, one if n == 1 else many) for i, (n, (many, one)) in enumerate(zip(stats, STAT_LABELS)) if n or i < 2]
+
+
+def degraded(stats, error):
+    return bool(error or stats.failed)
+
+
+def sync_parts(stats, error):
+    """(text, role) segments of the SYNC status."""
+    if error:
+        return [("SYNC: ERROR", "error")]
+    parts = [("SYNC: %d FAILED" % stats.failed, "fail")] if stats.failed else \
+        [("SYNC: OK %d/%d" % (stats.ok, stats.projects), "ok")]
+    return parts + ([("%d PENDING" % stats.pending, "warn")] if stats.pending else [])
+
+
+def _parts(scr, y, x, parts, attr):
+    """Draw (text, role) segments two spaces apart; returns the next x."""
+    for i, (text, role) in enumerate(parts):
+        x = _seg(scr, y, x + 2 if i else x, text, attr(role))
+    return x
+
+
+class Layout(NamedTuple):
+    full: bool  # banner and stats card, or the one-line header
+    top: int  # rows above the Targets heading
+    t_rows: int  # visible rows of the Targets list
+    a_rows: int  # visible rows of the Actions menu (0: it does not fit)
+
+
+def banner_height(look):
+    return len(look.g["banner"]) + 4  # border, status row, letters, tagline, border
+
+
+def _layout(h, w, look, stats, count):
+    """The row budget of the home screen, or None when it does not fit. The list rows and the Actions heading share
+    what is left under the Targets heading, above the rule, the message and the footer."""
+    for full in (h >= FULL_ROWS and w >= FULL_COLS, False):
+        top = banner_height(look) + len(stat_lines(stats)) + 3 if full else 1  # a blank row under the card
+        avail = h - len(wrap_help(w)) - 3 - top
+        if avail < 1:
+            continue
+        need = max(1, count)
+        room = avail - min(need, 4) - 1  # what an Actions menu may take after its heading
+        a_rows = min(len(ACTIONS), room) if room >= 1 else 0
+        return Layout(full, top, min(need, avail - (a_rows + 1 if a_rows else 0)), a_rows)
+    return None
+
+
+def _frame(scr, look, y0, y1, x1, double=False):
+    """A panel on the surface colour: columns 0..x1-1, rows y0..y1, border in overlay."""
+    th = look.theme
+    tl, tr, bl, br, v, hz = look.g["dbox"] if double else look.g["box"] + (look.g["rule"],)
+    border = th.attr("border", True)
+    for y in range(y0, y1 + 1):
+        _put(scr, y, 0, " " * x1, x1, th.attr("text", True))
+    _seg(scr, y0, 0, tl + hz * (x1 - 2) + tr, border)
+    _seg(scr, y1, 0, bl + hz * (x1 - 2) + br, border)
+    for y in range(y0 + 1, y1):
+        _seg(scr, y, 0, v, border)
+        _seg(scr, y, x1 - 1, v, border)
+
+
+def _draw_banner(scr, look, width, stats, error):
+    th, g = look.theme, look.g
+    bw = min(width, BANNER_WIDTH)
+    surface = lambda role: th.attr(role, True)
+    rows = g["banner"]
+    _frame(scr, look, 0, banner_height(look) - 1, bw, double=True)
+    bad = degraded(stats, error)
+    _seg(scr, 1, 3, "%s BRIDGE %s" % (g["swap"], "DEGRADED" if bad else "ONLINE"), surface("error" if bad else "title"))
+    parts = sync_parts(stats, error)
+    _parts(scr, 1, bw - 3 - sum(len(t) for t, _ in parts) - 2 * (len(parts) - 1), parts, surface)
+    for i, row in enumerate(rows):
+        _seg(scr, 2 + i, 3, row, surface(BANDS[i]))
+    tagline = "> engram-bridge %s %s every memory, its cloud" % (__version__, g["dash"])
+    _seg(scr, 2 + len(rows), 3, _fit(tagline, bw - 6, g["more"]), surface("idle"))
+
+
+def _draw_card(scr, look, y, width, stats):
+    th = look.theme
+    lines = stat_lines(stats)
+    num_w = max(4, max(len(str(n)) for n, _ in lines))
+    cw = min(width, 2 + 2 + num_w + 2 + max(len(label) for _, label in lines) + 2)
+    _frame(scr, look, y, y + len(lines) + 1, cw)
+    for i, (n, label) in enumerate(lines):
+        x = _seg(scr, y + 1 + i, 2, str(n).rjust(num_w), th.attr("num", True))
+        _seg(scr, y + 1 + i, x + 2, label, th.attr("text", True))
+
+
+def _draw_stats_inline(scr, look, y, x, stats):
+    th = look.theme
+    for i, (n, label) in enumerate(stat_lines(stats)):
+        if i:
+            x = _seg(scr, y, x, look.g["sep"], th.attr("border"))
+        x = _seg(scr, y, x, str(n), th.attr("num"))
+        x = _seg(scr, y, x, " " + label.split()[0], th.attr("muted"))
+
+
+def _draw_action(scr, look, y, item, selected, focused, label_w):
+    th = look.theme
+    label, key = item
+    mark = "selected" if focused else "muted"
+    x = _seg(scr, y, 0, look.g["cursor"] if selected else "  ", th.attr(mark) if selected else 0)
+    x = _seg(scr, y, x, label.ljust(label_w), th.attr(mark if selected else "text"))
+    _seg(scr, y, x + 2, key, th.attr("key"))
+
+
+def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
+    """Draw one frame. Returns the Layout, or False (and draws only the message) when the terminal is too small.
+    No I/O here."""
     h, w = scr.getmaxyx()
     th, g = look.theme, look.g
     scr.erase()
+    _paint(scr, look)
     footer = wrap_help(w)
-    room = h - 4 - len(footer)  # list rows: below the header rule, above the message rule and footer
-    if room < 1:
+    rows = model.rows()
+    stats = stats_of(model)
+    lay = _layout(h, w, look, stats, len(rows))
+    if not lay:
         _put(scr, 0, 0, "terminal too small", w - 1)  # nothing else on screen
         return False
-    x = _seg(scr, 0, 0, "engram-bridge", th.attr("title"))
-    _seg(scr, 0, x, "  " + model.config_in_use(), th.attr("muted"))
-    _seg(scr, 1, 0, g["rule"] * (w - 1), th.attr("border"))
+    width = w - 1
+    path = clean(model.config_in_use())
+    if lay.full:
+        _draw_banner(scr, look, width, stats, model.error)
+        _draw_card(scr, look, banner_height(look), width, stats)
+    else:
+        x = _seg(scr, 0, 0, "%s engram-bridge" % g["swap"], th.attr("title"))
+        x = _parts(scr, 0, x + 2, sync_parts(stats, model.error), th.attr) + 2
+        _seg(scr, 0, x, _tail(path, width - x, g["more"]), th.attr("muted"))
+    focus = focus if lay.a_rows else "targets"
+    y = lay.top
+    x = _seg(scr, y, 0, "Targets", th.attr("section"))
+    if len(rows) > lay.t_rows:  # the list scrolls: say where the cursor is
+        x = _seg(scr, y, x + 2, "%d/%d" % (cursor + 1, len(rows)), th.attr("muted"))
+    if lay.full:
+        path = _tail(path, width - x - 2, g["more"])
+        _seg(scr, y, width - len(path), path, th.attr("muted"))
+    else:
+        _draw_stats_inline(scr, look, y, x + 2, stats)
     if model.error:
-        _seg(scr, 2, 0, "%s %s" % (g["fail"], model.error), th.attr("error"))
-    rows = model.rows()
+        _seg(scr, y + 1, 0, "%s %s" % (g["fail"], model.error), th.attr("error"))
     name_width = min(24, max([len(clean(r.project)) for r in rows if r.kind == "project"] or [0]))
-    first = max(0, cursor - (room - 1))
-    for i, row in enumerate(rows[first:first + room]):
-        _draw_row(scr, look, row, i + 2, first + i == cursor, name_width)
+    first = max(0, cursor - (lay.t_rows - 1))
+    for i, row in enumerate(rows[first:first + lay.t_rows]):
+        _draw_row(scr, look, row, y + 1 + i, first + i == cursor, name_width, focus == "targets")
+    y += 1 + lay.t_rows
+    if lay.a_rows:
+        x = _seg(scr, y, 0, "Actions", th.attr("section"))
+        if rows:
+            row = rows[cursor]
+            _seg(scr, y, x + 2, clean("%s/%s" % (row.target, row.project) if row.project else row.target),
+                 th.attr("muted"))
+        first = max(0, acur - (lay.a_rows - 1))
+        label_w = max(len(label) for label, _ in ACTIONS)
+        for i, item in enumerate(ACTIONS[first:first + lay.a_rows]):
+            _draw_action(scr, look, y + 1 + i, item, first + i == acur, focus == "actions", label_w)
     _seg(scr, h - 2 - len(footer), 0, g["rule"] * (w - 1), th.attr("border"))
     _status(scr, look, tone, message)
     _draw_footer(scr, look, footer, h - len(footer))
-    return True
+    return lay
+
+
+def _paint(scr, look):
+    """Fill the screen with the Rose Pine base colour (`bkgd` cannot: ncurses lets its colour win over the colour of
+    every cell written later) and make a cell drawn without a style take it too. Nothing without colours."""
+    global _CANVAS
+    _CANVAS = look.theme.attr("text") if look.theme.painted else 0
+    if not _CANVAS:
+        return
+    import curses
+    h, w = scr.getmaxyx()
+    for y in range(h):
+        _put(scr, y, 0, " " * w, w, _CANVAS)
+    try:  # the last cell: curses places it and then reports an error for the cursor that has nowhere to go
+        scr.addnstr(h - 1, w - 1, " ", 1, _CANVAS)
+    except curses.error:
+        pass
+
+
+QUIT = object()
+
+
+def _act(scr, curses, model, key, row):
+    """Run the action of a letter key (Enter on a menu item runs the same key). Returns QUIT, None (the message
+    stays) or (message, tone)."""
+    if key == ord("q"):
+        return QUIT
+    look = _look(curses)
+    if key == ord("g"):
+        model.refresh()
+        return "refreshed", "info"
+    if key == ord("d"):
+        _status(scr, look, "warn", "running doctor...")
+        scr.refresh()
+        _show(scr, curses, "doctor", model.doctor()[1], checks=True)
+        return None
+    if key == ord("l"):
+        _show(scr, curses, "scheduled run log", model.log_tail()[1])
+        return None
+    if key == ord("t"):
+        result = _add_target(scr, curses, model)
+    elif key in (ord("s"), ord("S"), ord("a"), ord("A"), ord("r"), ord("m")) and (row or key == ord("S")):
+        result = _row_action(scr, curses, model, key, row)
+    else:
+        return None
+    ok, message = result if result else (False, "cancelled")
+    return message, _tone(ok, message)
 
 
 def _loop(scr, curses, model):
@@ -642,47 +893,44 @@ def _loop(scr, curses, model):
     curses.curs_set(0)
     _LOOK = look = make_look(curses)
     model.refresh()
-    cursor, message, tone = 0, "ready", "info"
+    cursor, acur, focus, message, tone = 0, 0, "targets", "ready", "info"
     while True:
         rows = model.rows()
         cursor = min(cursor, max(0, len(rows) - 1))
-        shown = _render(scr, look, model, cursor, message, tone)
+        shown = _render(scr, look, model, cursor, message, tone, focus, acur)
         scr.refresh()
         key = scr.getch()
         if not shown:
             if key in (ord("q"), 27):
                 return
             continue
+        if not shown.a_rows:
+            focus = "targets"
         row = rows[cursor] if rows else None
-        result = None
-        if key in (ord("q"), 27):
+        if key == 27:
             return
-        elif key in (curses.KEY_UP, ord("k")):
-            cursor = max(0, cursor - 1)
+        if key in (9, curses.KEY_BTAB):
+            if shown.a_rows:
+                focus = "actions" if focus == "targets" else "targets"
             continue
-        elif key in (curses.KEY_DOWN, ord("j")):
-            cursor = min(len(rows) - 1, cursor + 1)
+        if key in (10, 13, curses.KEY_ENTER):
+            if focus == "targets":  # the selected row becomes the context of the Actions menu
+                if row and shown.a_rows:
+                    focus = "actions"
+                continue
+            key = ord(ACTIONS[acur][1])
+        elif key in (curses.KEY_UP, ord("k"), curses.KEY_DOWN, ord("j")):
+            step = -1 if key in (curses.KEY_UP, ord("k")) else 1
+            if focus == "actions":
+                acur = min(len(ACTIONS) - 1, max(0, acur + step))
+            else:
+                cursor = min(max(0, len(rows) - 1), max(0, cursor + step))
             continue
-        elif key == ord("g"):
-            model.refresh()
-            message, tone = "refreshed", "info"
-            continue
-        elif key == ord("d"):
-            _status(scr, look, "warn", "running doctor...")
-            scr.refresh()
-            _show(scr, curses, "doctor", model.doctor()[1], checks=True)
-            continue
-        elif key == ord("l"):
-            _show(scr, curses, "scheduled run log", model.log_tail()[1])
-            continue
-        elif key == ord("t"):
-            result = _add_target(scr, curses, model)
-        elif key in (ord("s"), ord("S"), ord("a"), ord("A"), ord("r"), ord("m")) and (row or key == ord("S")):
-            result = _row_action(scr, curses, model, key, row)
-        else:
-            continue
-        ok, message = result if result else (False, "cancelled")
-        tone = _tone(ok, message)
+        result = _act(scr, curses, model, key, row)
+        if result is QUIT:
+            return
+        if result:
+            message, tone = result
 
 
 def _row_action(scr, curses, model, key, row):

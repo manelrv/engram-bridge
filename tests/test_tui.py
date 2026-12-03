@@ -353,6 +353,7 @@ class FakeScreen:
 
     def __init__(self, rows, cols, keys=(), count_bytes=False):
         self.rows, self.cols, self.keys, self.frames, self.count_bytes = rows, cols, list(keys), [], count_bytes
+        self.cell_frames = []
         self.erase()
 
     def getmaxyx(self):
@@ -373,6 +374,7 @@ class FakeScreen:
 
     def refresh(self):
         self.frames.append(self.lines())
+        self.cell_frames.append(dict(self.cells))
 
     def getch(self):
         return self.keys.pop(0)
@@ -441,7 +443,9 @@ class Look(ModelBase):
         self.assertFalse([x for x in c.calls if x[0] == "color"])
         pairs = [x for x in c.calls if x[0] == "pair"]
         self.assertTrue(pairs)
-        self.assertEqual({x[3] for x in pairs}, {-1})
+        # painted: the base and surface colours of the palette are the backgrounds (the terminal's own is not used)
+        self.assertEqual({x[3] for x in pairs},
+                         {tui.nearest_256(tui.PALETTE["base"]), tui.nearest_256(tui.PALETTE["surface"])})
         self.assertIn(tui.nearest_256(tui.PALETTE["lavender"]), {x[2] for x in pairs})
         self.assertTrue(all(16 <= x[2] <= 255 for x in pairs))
 
@@ -497,8 +501,8 @@ class Look(ModelBase):
     def test_frame_layout(self):
         scr = self.frame(self.uni(), cols=100, cursor=0)
         lines = scr.lines()
-        self.assertEqual(lines[0], "engram-bridge  /x/config.json")
-        self.assertEqual(lines[1], "─" * 99)
+        self.assertEqual(lines[0], "⇄ engram-bridge  SYNC: 1 FAILED  1 PENDING  /x/config.json")
+        self.assertEqual(lines[1], "Targets  1 target • 4 projects • 2 ok • 1 failed • 1 pending")
         self.assertEqual(lines[2], "▸ alpha  https://a.example")
         self.assertRegex(lines[3], r"^    ok-one +✓ ok +3 new, 1 upd, 9 skip +12-03 09:41$")
         self.assertRegex(lines[4], r"^    broken +✗ failed +engram: cloud: context deadline exceeded +12-03 09:41$")
@@ -544,7 +548,8 @@ class Look(ModelBase):
     def test_multibyte_text_is_never_cut_by_a_byte_count(self):
         scr = FakeScreen(24, 80, count_bytes=True)
         self.assertTrue(tui._render(scr, self.uni(), self.model(), 0, "ready", "info"))
-        self.assertEqual(scr.lines()[1], "─" * 79)
+        self.assertTrue(scr.lines()[0].startswith("⇄ engram-bridge  SYNC: "), scr.lines()[0])
+        self.assertEqual(scr.lines()[-len(tui.wrap_help(80)) - 2], "─" * 79)
         self.assertIn("▸ alpha", scr.lines()[2])
 
     def test_frame_does_no_io(self):
@@ -569,7 +574,7 @@ class Look(ModelBase):
             m = self.model()
             with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
                 tui._loop(scr, c, m)
-            marked = [[i for i, l in enumerate(f) if l.startswith("▸")] for f in scr.frames]
+            marked = [[i for i, l in enumerate(f) if l.startswith("▸") and i < 7] for f in scr.frames]  # the Targets list
             self.assertEqual(marked, [[2], [3], [4], [5], [4]])
 
     def test_j_and_k_scroll_the_doctor_view(self):
@@ -604,6 +609,218 @@ class Look(ModelBase):
         self.assertTrue(frame[-2].startswith("│ ***") and frame[-2].endswith("│"), frame[-2])
         self.assertNotIn("abc", "".join(frame))
         self.assertTrue(frame[-1].startswith("╰"), frame[-1])
+
+    # --- S10.1: the Engram-style dashboard ---
+    ALL_OK = [PROJECTS[0], PROJECTS[3]]
+
+    def model_of(self, projects):
+        m = self.model()
+        m.targets[0]["projects"] = projects
+        return m
+
+    def drive(self, keys, model=None, rows=24, cols=80, colours=0):
+        """Run the real loop on a FakeScreen; returns the screen (frames and cell_frames per refresh)."""
+        scr = FakeScreen(rows, cols, keys)
+        m = model or self.model()
+        with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
+            tui._loop(scr, fake_curses(colours, has_colors=bool(colours)), m)
+        return scr
+
+    @staticmethod
+    def cursors(frame):
+        """(line of the Targets cursor, line of the Actions cursor) of a frame."""
+        actions = next(i for i, l in enumerate(frame) if l.startswith("Actions"))
+        marks = [i for i, l in enumerate(frame) if l.startswith("▸")]
+        return [i for i in marks if i < actions][0], [i for i in marks if i > actions][0]
+
+    def test_stats_come_from_the_last_runs(self):
+        m = self.model()
+        self.assertEqual(tui.stats_of(m), tui.Stats(targets=1, projects=4, ok=2, failed=1, pending=1))
+        self.assertEqual(tui.stat_lines(tui.stats_of(m)), [(1, "target"), (4, "projects routed"), (2, "ok"),
+                                                           (1, "failed"), (1, "pending remirror")])
+        quiet = tui.stats_of(self.model_of([self.PROJECTS[3]]))
+        self.assertEqual(tui.stat_lines(quiet), [(1, "target"), (1, "project routed")])  # zero lines are left out
+        self.assertEqual(tui.stats_of(tui.Model("/x")), tui.Stats(0, 0, 0, 0, 0))
+
+    def test_stats_card_shows_right_aligned_numbers_and_omits_zero_lines(self):
+        lines = self.frame(self.uni(), rows=40, cols=100).lines()
+        self.assertTrue(lines[8].startswith("╭") and lines[14].startswith("╰"), lines[8:15])
+        for line, want in zip(lines[9:14], ("   1  target", "   4  projects routed", "   2  ok", "   1  failed",
+                                           "   1  pending remirror")):
+            self.assertRegex(line, r"^│ %s +│$" % want)
+        quiet = self.frame(self.uni(), rows=40, cols=100, model=self.model_of([self.PROJECTS[3]])).lines()
+        self.assertEqual([l.rstrip(" │") for l in quiet[9:11]], ["│    1  target", "│    1  project routed"])
+        self.assertTrue(quiet[11].startswith("╰"), quiet[11])
+
+    def test_status_row_degraded_when_a_run_failed(self):
+        look = self.uni(fake_curses(256))
+        scr = self.frame(look, rows=40, cols=100)
+        row = scr.lines()[1]
+        self.assertIn("⇄ BRIDGE DEGRADED", row)
+        self.assertTrue(row.rstrip(" ║").endswith("SYNC: 1 FAILED  1 PENDING"), row)
+        th = look.theme
+        self.assertEqual(scr.attr_of("BRIDGE DEGRADED"), th.attr("error", True))
+        self.assertEqual(scr.attr_of("SYNC: 1 FAILED"), th.attr("fail", True))
+        self.assertEqual(scr.attr_of("1 PENDING"), th.attr("warn", True))
+
+    def test_status_row_online_with_sync_counts(self):
+        look = self.uni(fake_curses(256))
+        with mock.patch.object(tui.Model, "doctor", side_effect=AssertionError("doctor")):  # last runs only
+            scr = self.frame(look, rows=40, cols=100, model=self.model_of(self.ALL_OK))
+        row = scr.lines()[1]
+        self.assertIn("⇄ BRIDGE ONLINE", row)
+        self.assertTrue(row.rstrip(" ║").endswith("SYNC: OK 1/2"), row)
+        self.assertEqual(scr.attr_of("BRIDGE ONLINE"), look.theme.attr("title", True))
+        self.assertEqual(scr.attr_of("SYNC: OK 1/2"), look.theme.attr("ok", True))
+        self.assertNotIn("PENDING", row)
+
+    def test_banner_is_framed_block_letters_in_colour_bands_with_a_tagline(self):
+        look = self.uni(fake_curses(256))
+        scr = self.frame(look, rows=40, cols=100)
+        lines = scr.lines()
+        self.assertEqual(tui.BANNER[0], "████▄  ████▄  ███  ████▄  ▄████  █████")
+        self.assertEqual(tui.BANNER[3], "████▀  █   █  ███  ████▀  ▀███▀  █████")
+        self.assertTrue(lines[0].startswith("╔═") and lines[0].endswith("═╗"), lines[0])
+        self.assertTrue(lines[7].startswith("╚═") and lines[7].endswith("═╝"), lines[7])
+        for i, row in enumerate(tui.BANNER):
+            self.assertEqual(lines[2 + i][1:].strip(" ║"), row.strip())
+            self.assertEqual(scr.attr_of(row), look.theme.attr(tui.BANDS[i], True))
+        self.assertEqual(tui.BANDS, ("section", "title", "band_blue", "num"))  # pink, lavender, blue, teal
+        self.assertEqual(lines[6][1:].strip(" ║"), "> engram-bridge %s — every memory, its cloud" % tui.__version__)
+        self.assertEqual(scr.attr_of("> engram-bridge"), look.theme.attr("idle", True))
+
+    def test_banner_falls_back_to_plain_text_in_ascii(self):
+        ascii_look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        lines = self.frame(ascii_look, rows=40, cols=100).lines()
+        text = "\n".join(lines)
+        self.assertTrue(text.isascii(), text)
+        self.assertEqual(tui.ASCII["banner"], ("BRIDGE",))
+        self.assertEqual(lines[2][1:].strip(" |"), "BRIDGE")
+        self.assertIn("<> BRIDGE DEGRADED", lines[1])
+        self.assertTrue(lines[0].startswith("+=") and lines[4].startswith("+="), lines[:5])
+        self.assertEqual(lines[3][1:].strip(" |"), "> engram-bridge %s - every memory, its cloud" % tui.__version__)
+
+    def test_full_layout_only_when_there_is_room(self):
+        look = self.uni()
+        for rows, cols, full in ((36, 60, True), (45, 140, True), (35, 100, False), (36, 59, False), (24, 80, False)):
+            lay = tui._layout(rows, cols, look, tui.stats_of(self.model()), 5)
+            self.assertEqual(lay.full, full, (rows, cols))
+            scr = self.frame(look, rows=rows, cols=cols)
+            self.assertEqual(any(tui.BANNER[0] in l for l in scr.lines()), full, (rows, cols))
+            self.assertEqual(scr.lines()[0].startswith("⇄ engram-bridge"), not full, (rows, cols))
+            self.assertTrue(any("broken" in l for l in scr.lines()), (rows, cols))
+
+    def test_compact_header_at_80x24_still_shows_every_target_and_the_menu(self):
+        lines = self.frame(self.uni(), rows=24, cols=80).lines()
+        text = "\n".join(lines)
+        for name in ("alpha", "ok-one", "broken", "owing", "fresh"):
+            self.assertIn(name, text)
+        self.assertEqual(sum(1 for l in lines if l.startswith("Actions")), 1)
+        for label, key in tui.ACTIONS:
+            self.assertRegex(text, r"(?m)^[▸ ] %s +%s$" % (label, key))
+
+    def test_targets_list_scrolls_and_says_where_the_cursor_is(self):
+        many = [dict(self.PROJECTS[0], name="p%02d" % i) for i in range(40)]
+        m = self.model_of(many)
+        last = self.frame(self.uni(), model=m, cursor=40).lines()  # row 0 is the target, rows 1-40 the projects
+        text = "\n".join(last)
+        self.assertIn("p39", text)
+        self.assertNotIn("p00", text)
+        self.assertIn("41/41", last[1])
+        self.assertEqual(sum(1 for l in last if l.startswith("Actions")), 1)
+        top = self.frame(self.uni(), model=m, cursor=0).lines()
+        self.assertIn("p00", "\n".join(top))
+        self.assertIn("1/41", top[1])
+
+    def test_actions_menu_hides_when_there_is_no_room_and_tab_does_nothing(self):
+        scr = FakeScreen(9, 80, [9, ord("j"), ord("q")])
+        m = self.model()
+        with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
+            tui._loop(scr, fake_curses(0, has_colors=False), m)
+        self.assertFalse(any(l.startswith("Actions") for f in scr.frames for l in f))
+        self.assertEqual([[i for i, l in enumerate(f) if l.startswith("▸")] for f in scr.frames], [[2], [2], [3]])
+
+    def test_tab_switches_focus_between_targets_and_actions(self):
+        keys = [ord("j"), 9, ord("j"), ord("j"), 9, ord("k"), ord("q")]
+        scr = self.drive(keys, colours=256)
+        self.assertEqual([self.cursors(f) for f in scr.frames],
+                         [(2, 8), (3, 8), (3, 8), (3, 9), (3, 10), (3, 10), (2, 10)])
+        th = tui.Theme(fake_curses(256))
+        focused = lambda i, which: scr.cell_frames[i][(self.cursors(scr.frames[i])[which], 0)][1]
+        self.assertEqual((focused(1, 0), focused(1, 1)), (th.attr("selected"), th.attr("muted")))  # Targets focus
+        self.assertEqual((focused(3, 0), focused(3, 1)), (th.attr("muted"), th.attr("selected")))  # Actions focus
+        self.assertEqual((focused(5, 0), focused(5, 1)), (th.attr("selected"), th.attr("muted")))  # back
+        scr = self.drive([curses.KEY_BTAB, ord("j"), ord("q")])  # Shift-Tab switches too
+        self.assertEqual([self.cursors(f) for f in scr.frames], [(2, 8), (2, 8), (2, 9)])
+
+    def test_enter_on_an_action_runs_the_same_code_path_as_its_letter_key(self):
+        letters = {key: [ord(key), ord("q")] for _, key in tui.ACTIONS}
+        for index, (label, key) in enumerate(tui.ACTIONS):
+            if key == "q":
+                continue
+            calls = []
+            for keys in (letters[key], [9] + [ord("j")] * index + [10, ord("q")]):
+                m = self.model()
+                with mock.patch.object(tui, "_act", wraps=tui._act) as act, \
+                        mock.patch.object(tui, "_row_action", return_value=(True, "done")), \
+                        mock.patch.object(tui, "_add_target", return_value=(True, "done")), \
+                        mock.patch.object(tui, "_show"), mock.patch.object(m, "doctor", return_value=(True, [])), \
+                        mock.patch.object(m, "log_tail", return_value=(True, [])):
+                    self.drive(keys, model=m)
+                calls.append([(c.args[3], c.args[4]) for c in act.call_args_list][:1])
+            self.assertEqual(calls[0], calls[1], label)
+            self.assertEqual(calls[0][0][0], ord(key), label)
+
+    def test_enter_on_quit_quits_and_enter_on_sync_selected_syncs_the_row(self):
+        scr = self.drive([9] + [ord("j")] * 10 + [10])  # Quit is the last item: the loop ends without a q
+        self.assertEqual(len(scr.frames), 12)
+        m = self.model()
+        with mock.patch.object(m, "sync", return_value=(True, "synced")) as sync:
+            scr = self.drive([ord("j"), ord("j"), 9, 10, ord("q")], model=m)
+        sync.assert_called_once_with("alpha", "broken")
+        self.assertIn("✓ synced", scr.frames[-1][-len(tui.wrap_help(80)) - 1])
+
+    def test_enter_on_a_project_moves_focus_to_actions_with_that_project_as_context(self):
+        m = self.model()
+        with mock.patch.object(m, "sync", return_value=(True, "synced")) as sync:
+            scr = self.drive([ord("j"), 10, 10, ord("q")], model=m, colours=256)
+        before, after = scr.frames[1], scr.frames[2]
+        self.assertTrue(next(l for l in before if l.startswith("Actions")).rstrip().endswith("alpha/ok-one"))
+        self.assertEqual(self.cursors(before), (3, 8))
+        th = tui.Theme(fake_curses(256))
+        self.assertEqual(scr.cell_frames[1][(3, 0)][1], th.attr("selected"))   # Targets focus
+        self.assertEqual(scr.cell_frames[2][(3, 0)][1], th.attr("muted"))      # Enter moved it to Actions
+        self.assertEqual(scr.cell_frames[2][(8, 0)][1], th.attr("selected"))
+        sync.assert_called_once_with("alpha", "ok-one")  # the second Enter ran the first action on that project
+
+    def test_letter_keys_work_whichever_section_has_focus(self):
+        for keys in ([ord("s"), ord("q")], [9, ord("s"), ord("q")]):
+            m = self.model()
+            with mock.patch.object(m, "sync", return_value=(True, "synced")) as sync:
+                self.drive(keys, model=m)
+            sync.assert_called_once_with("alpha", None)
+
+    def test_the_screen_is_painted_with_the_base_colour_and_panels_with_the_surface_colour(self):
+        c = fake_curses(256, change=False)
+        look = self.uni(c)
+        scr = self.frame(look, rows=40, cols=100)
+        bg = {x[1]: x[3] for x in c.calls if x[0] == "pair"}
+        base, surface = tui.nearest_256(tui.PALETTE["base"]), tui.nearest_256(tui.PALETTE["surface"])
+        seen = {bg[(attr & c.A_COLOR) >> 8] for _, attr in (scr.cells.get((y, x), (" ", 0))
+                                                            for y in range(40) for x in range(100))}
+        self.assertEqual(seen, {base, surface})
+        self.assertEqual(bg[(scr.cells[(39, 99)][1] & c.A_COLOR) >> 8], base)  # even the last cell
+        self.assertEqual(bg[(scr.cells[(1, 10)][1] & c.A_COLOR) >> 8], surface)  # inside the banner
+        self.assertEqual(bg[(scr.cells[(20, 50)][1] & c.A_COLOR) >> 8], base)
+
+    def test_nothing_is_painted_without_256_colours(self):
+        for c in (fake_curses(8), fake_curses(0, has_colors=False)):
+            look = self.uni(c)
+            self.assertFalse(look.theme.painted)
+            scr = self.frame(look, rows=40, cols=100)
+            self.assertEqual({x[3] for x in c.calls if x[0] == "pair"} - {-1}, set())
+            self.assertEqual(scr.cells.get((36, 50), (" ", 0))[1], 0)
+        self.assertTrue(self.uni(fake_curses(256)).theme.painted)
 
 
 def screen_text(data, rows, cols):
@@ -673,9 +890,30 @@ class CursesSmoke(Base):
         os.close(slave)
         try:
             shown = self.read_until(master, b"quit")
-            for label in (b"sync selected", b"sync all", b"add current dir project", b"add typed project", b"remove",
-                          b"move", b"add target", b"doctor", b"log", b"refresh", b"quit"):
+            for label in (b"navigate", b"focus", b"select", b"sync all", b"quit", b"Sync selected", b"Sync all",
+                          b"Add current dir project", b"Add typed project", b"Remove", b"Move", b"Add target",
+                          b"Doctor", b"Log", b"Refresh", b"Quit"):
                 self.assertIn(label, shown)
+            os.write(master, b"q")
+            self.read_until(master, b"\0", 2)
+            self.assertEqual(proc.wait(timeout=10), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+
+    def test_256_colour_terminal_gets_a_painted_background(self):
+        self.write_config([self.target("alpha", "tA", ["a"])])
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        env = dict(os.environ, TERM="xterm-256color", PYTHONPATH=os.path.join(ROOT, "src"))
+        proc = subprocess.Popen([sys.executable, "-m", "engram_bridge.cli", "tui"], stdin=slave, stdout=slave,
+                                stderr=slave, env=env, close_fds=True)
+        os.close(slave)
+        try:
+            shown = self.read_until(master, b"quit")
+            self.assertIn(b"48;5;", shown)  # a background colour reaches the terminal
             os.write(master, b"q")
             self.read_until(master, b"\0", 2)
             self.assertEqual(proc.wait(timeout=10), 0)
