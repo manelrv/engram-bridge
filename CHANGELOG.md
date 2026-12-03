@@ -31,6 +31,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 
+- `source` (and so the TUI and Pi "main cloud: unavailable" line) reports why `engram projects list` could not run (binary not found, non-zero exit, timeout) instead of "unsupported Engram output", which is now only for output that ran but does not parse. A missing `engram` binary reads the same in `run`.
 - Cloud checks send an `engram-bridge/<version>` User-Agent (the default `Python-urllib` one is blocked by Cloudflare's bot protection, making `doctor` report a healthy server as HTTP 403).
 - `target add` never fails on its best-effort token lookup (and skips it with `--no-configure-store`); the import summary must be a whole line (`[Observations: ]N imported, M updated, K skipped[ stale]`); Pi validates nested v1 names and `results` entries. Pi also rejects wrongly typed nested v1 fields (`last_run`, run `ok`/counts/`time`/`error`).
 - Security review fixes: `--token-stdin` refuses an interactive terminal (usage error, nothing stored); `log` hides token variables named by an invalid config from `journalctl`; duplicate `--token-secret-tool` keys are a usage error; the TUI footer wraps long labels and shows "terminal too small" instead of crashing; the guide describes exit 3 like the contract.

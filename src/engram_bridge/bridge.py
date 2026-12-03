@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import tempfile
+import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
@@ -101,8 +102,12 @@ def source_view(eng, cfg):
         return {"ok": True, "store": cfg.source, "server": None, "enrolled": [], "unknown": [], "routed": 0,
                 "local_only": 0, "total": 0}
     try:
-        names = eg.parse_projects(eng.run(cfg.source, ["projects", "list"]), cfgmod.PROJECT_RE.fullmatch)
-    except BridgeError:
+        out = eng.run(cfg.source, ["projects", "list"])
+    except BridgeError as ex:  # engram could not run: report why, not "unsupported output"
+        raise BridgeError("".join("?" if unicodedata.category(c) == "Cc" else c for c in str(ex)))
+    try:
+        names = eg.parse_projects(out, cfgmod.PROJECT_RE.fullmatch)
+    except ParseError:
         raise BridgeError(SOURCE_LIST_ERROR)
     enrolled, unknown, server = [], [], None
     for name in names:

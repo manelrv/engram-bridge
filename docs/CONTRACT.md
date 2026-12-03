@@ -131,7 +131,10 @@ lists; `local_only` counts listed projects that are neither enrolled, routed nor
 fail closed: the `Projects (N):` header (an empty store prints `No projects found.`, read as zero projects), every
 line in Engram's format with a valid unique name, and exactly N lines. Otherwise the command exits `1` with
 `{"contract": 1, "ok": false, "error": "cannot read the main store's project list (unsupported Engram output)"}` and
-no partial data. Nothing is written: when the source directory holds no `engram.db` (not an initialized store) the command answers `total` 0 with empty lists without running `engram`, so it never creates a store. Rows are matched as `  <name> +<n> obs +<n> sessions? +<n> prompts?` (aligned columns, any run of spaces).
+no partial data. When `engram projects list` could not run at all, the command also exits `1` with no partial data but
+reports the real cause instead: `engram executable 'engram' not found (set ENGRAM_BRIDGE_ENGRAM_BIN or put engram on PATH)`,
+`engram projects exited N: <redacted output tail>` or `engram projects failed to run: <reason>` (cannot execute,
+timeout), control characters replaced by `?`; "unsupported Engram output" is kept for output that ran but did not parse. Nothing is written: when the source directory holds no `engram.db` (not an initialized store) the command answers `total` 0 with empty lists without running `engram`, so it never creates a store. Rows are matched as `  <name> +<n> obs +<n> sessions? +<n> prompts?` (aligned columns, any run of spaces).
 
 `doctor` ends with `schedule.installed` when the configuration is valid (with an invalid configuration it stops at `config.valid`): `ok` when the launchd agent / systemd timer exists and is
 loaded/enabled, `warn` otherwise (including unsupported platforms).

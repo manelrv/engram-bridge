@@ -104,6 +104,9 @@ def supported(version):
     return int(m.group(1)) == 3 and int(m.group(2)) >= 7
 
 
+NOT_FOUND = "engram executable %r not found (set ENGRAM_BRIDGE_ENGRAM_BIN or put engram on PATH)"
+
+
 class Engram:
     def __init__(self, bin=None, extra_strip=()):
         self.bin = bin or os.environ.get("ENGRAM_BRIDGE_ENGRAM_BIN") or "engram"
@@ -126,6 +129,8 @@ class Engram:
         try:
             p = subprocess.run([self.bin, *args], env=self.env(store, token), capture_output=True,
                                encoding="utf-8", timeout=TIMEOUT)  # strict: any invalid byte is a refusal
+        except FileNotFoundError:
+            raise BridgeError(NOT_FOUND % self.bin)
         except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as ex:
             raise BridgeError(redact("engram %s failed to run: %s" % (name, ex), hidden))
         stdout, stderr = p.stdout or "", p.stderr or ""

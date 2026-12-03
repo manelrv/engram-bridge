@@ -87,10 +87,30 @@ class Source(Base):
         rc, out, err = self.cli("source")
         self.assertEqual((rc, out, err), (1, "", "error: %s\n" % BAD))
 
-    def test_a_failing_projects_list_is_exit_1(self):
-        self.set("src projects list", "", rc=1, err="boom")
-        rc, doc, _ = self.cli_json("source")
-        self.assertEqual((rc, doc["ok"]), (1, False))
+    def test_a_failing_projects_list_reports_its_exit_and_output(self):
+        self.set("src projects list", "", rc=1, err="boom\x1b[2Jtail ENGRAM_CLOUD_TOKEN=x Bearer abc123")
+        rc, doc, err = self.cli_json("source")
+        self.assertEqual(rc, 1)
+        self.assertEqual(doc, {"ok": False, "contract": 1,
+                               "error": "engram projects exited 1: boom?[2Jtail ENGRAM_CLOUD_TOKEN=x Bearer [REDACTED]"})
+        self.assertEqual(err, "")
+        self.assertEqual([c["argv"] for c in self.log()], [["projects", "list"]])
+
+    def test_a_missing_engram_binary_is_reported_like_doctor(self):
+        import os
+        from unittest import mock
+        empty = os.path.join(self.tmp, "empty-path")
+        os.mkdir(empty)
+        env = {k: v for k, v in os.environ.items() if k != "ENGRAM_BRIDGE_ENGRAM_BIN"}
+        env["PATH"] = empty
+        with mock.patch.dict(os.environ, env, clear=True):
+            rc, out, err = self.cli("source", "--json")
+            rc_text, out_text, err_text = self.cli("source")
+        msg = "engram executable 'engram' not found (set ENGRAM_BRIDGE_ENGRAM_BIN or put engram on PATH)"
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out), {"ok": False, "error": msg, "contract": 1})
+        self.assertEqual(err, "")
+        self.assertEqual((rc_text, out_text, err_text), (1, "", "error: %s\n" % msg))
 
     def test_engram_372_aligned_singular_project_row(self):
         self.set("src projects list", "Projects (1):\n  sample.project                    1 obs     1 session      0 prompts\n")
