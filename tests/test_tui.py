@@ -889,7 +889,7 @@ class Look(ModelBase):
         for n in ("m-one", "m-two", "m-three"):
             self.assertRegex(text, r"(?m)^  \u25c7 %s$" % n)
         self.assertRegex(text, r"(?m)^  \? m-odd +enrollment unknown$")
-        self.assertRegex(text, r"(?m)^7 local-only \(not in any cloud\)$")
+        self.assertRegex(text, r"(?m)^  7 local-only \(not in any cloud\)$")
 
     def test_main_cloud_is_dimmed_and_the_heading_is_mauve(self):
         look = tui.Look(tui.Theme(fake_curses(256)), tui.UNICODE)
@@ -912,7 +912,7 @@ class Look(ModelBase):
         more = [l for l in lines if l.startswith("  \u2026and ")]
         self.assertTrue(0 < len(shown) < 30)
         self.assertEqual(more, ["  \u2026and %d more \u2022 c: view all" % (30 - len(shown))])
-        self.assertIn("7 local-only (not in any cloud)", lines)
+        self.assertIn("  7 local-only (not in any cloud)", lines)  # indented like the rows above it
         self.assertEqual(sum(1 for l in lines if l.startswith("Actions")), 1)
 
     def test_compact_one_liner_when_there_is_no_room_for_the_list(self):
@@ -974,7 +974,7 @@ class Look(ModelBase):
         lines = self.frame(self.uni(), rows=60, cols=100, model=self.main_model(self.enrolled(20))).lines()
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
         self.assertEqual(lines[h + 1:h + 8], ["  \u25c7 e%02d" % i for i in range(5)] +
-                         ["  \u2026and 15 more \u2022 c: view all", "7 local-only (not in any cloud)"])
+                         ["  \u2026and 15 more \u2022 c: view all", "  7 local-only (not in any cloud)"])
         self.assertFalse(any("e05" in l for l in lines))
 
     def test_actions_keep_all_their_rows_and_the_main_cloud_takes_what_is_left_at_100x45(self):
@@ -987,7 +987,7 @@ class Look(ModelBase):
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
         self.assertLess(a, h)
         self.assertTrue(any("\u2026and " in l and "c: view all" in l for l in lines[h:]))
-        self.assertIn("7 local-only (not in any cloud)", lines)
+        self.assertIn("  7 local-only (not in any cloud)", lines)
         self.assertTrue(any("r4" in l for l in lines))  # every routed project still shows
 
     def test_the_preview_shrinks_before_the_actions_menu_does(self):

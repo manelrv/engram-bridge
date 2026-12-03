@@ -848,7 +848,7 @@ def _draw_main(scr, look, model, y, rows, width):
     if plan.hidden:
         _seg(scr, y + 1 + plan.shown, 0, _fit("  %sand %d more%sc: view all" % (g["more"], plan.hidden, g["sep"]),
                                               width, g["more"]), muted)
-    _seg(scr, y + rows - 1, 0, local, muted)
+    _seg(scr, y + rows - 1, 0, _fit("  " + local, width, g["more"]), muted)
 
 
 def _frame(scr, look, y0, y1, x1, double=False):
