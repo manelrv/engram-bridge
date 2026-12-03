@@ -193,6 +193,7 @@ class TokenStdin(Base):
                     self.assertIn("error: ", err)
                     self.assertIn(flags[1] if flags[0] == "--token-keychain" else "secret-tool:service=engram", err)
                     self.assertIn("refusing", err)
+                    self.assertTrue("Unlock or repair it" in err or "Rotate it yourself" in err, err)  # a next action
                     self.assertNotIn(TOKEN + "", err)
                     self.assertNotIn("the-old-token", err)
                     self.assertEqual(self.load()["targets"], [])
