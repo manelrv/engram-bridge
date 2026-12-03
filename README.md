@@ -31,7 +31,7 @@ Per listed project, `engram-bridge run` does:
 
 A project belongs to at most one target. Everything is driven by one JSON config file, `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json` (override with `--config PATH` or `$ENGRAM_BRIDGE_CONFIG`; reference in [`docs/guide.md`](docs/guide.md#configuration-reference)).
 
-In short, think of notebooks: your **main store** is one notebook that Engram can copy to **one** cloud (`engram cloud enroll`). The bridge reads that notebook and copies the projects you list into a **second notebook per target**, which it copies to that target's cloud. A project goes to one place only: the main cloud or one target. The [guide](docs/guide.md#1-the-notebook-model) explains it with a picture.
+In short, think of notebooks: your **main store** is one notebook that Engram can copy to **one** cloud (`engram cloud enroll`). The bridge reads that notebook and copies the projects you list into a **second notebook per target**, which it copies to that target's cloud. A project is routed to one place only: the main cloud or one target (a routing rule: copies already pushed are not recalled, and `remove` leaves data and enrollment in place). The [guide](docs/guide.md#1-the-notebook-model) explains it with a picture.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ engram-bridge init --source ~/.engram
 # 3. store the target's token (below), then register the target
 ```
 
-`target add` also points the target store at its server (`engram cloud config --server URL`, run with a sanitized environment and no token) and checks the result; pass `--no-configure-store` to skip that. Engram sends bearer tokens only over `https://`, so a target with a token needs an `https://` server (`http://` is accepted only for token-less lab servers).
+`target add` also points the target store at its server (`engram cloud config --server URL`, run with a sanitized environment and no token) and checks the result; pass `--no-configure-store` to skip that. Engram sends bearer tokens only over `https://`, so a target with a token needs an `https://` server (plain `http://` is accepted only for token-less servers on `localhost` or `127.0.0.1`).
 
 Store the target's token with **one** backend and register the target with the matching flag (`--token-keychain-account ACCOUNT` sets the Keychain account; default `$USER`):
 
@@ -87,7 +87,7 @@ engram-bridge doctor                                   # check engram, servers, 
 engram-bridge install-schedule                         # launchd (macOS) / systemd user timer (Linux), every 30 min
 ```
 
-Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command except `tui` accepts `--json` and `--config PATH` (`tui` is for humans: with `--json`, or without a TTY, it is a usage error). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--config PATH`, and every command except `tui` accepts `--json` (`tui` is for humans: with `--json`, or without a TTY, it is a usage error; `--config PATH` works). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
 ## Terminal panel
 
@@ -102,7 +102,7 @@ Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log 
 | `a` | add the current directory's project (as `project` resolves it) to the selected target |
 | `A` | add a typed project name to the selected target (validated like `add`) |
 | `r` | remove the selected project from its target (asks to confirm; no data is deleted) |
-| `m` | move the selected project to another target (remove + add; restored if the add is refused) |
+| `m` | move the selected project to another target (remove + add; if the add is refused the config is put back, best effort) |
 | `t` | add a target: name, store, server, Keychain service and account (macOS) or `secret-tool` attributes (Linux) and a masked token, stored with `--token-stdin` |
 | `c` | Main cloud: a read-only panel listing every enrolled project of the main store (`◇`), unknown ones (`?`) and the local-only count (`j`/`k` scroll, `Esc`/`q` close); uses the data already loaded, never calls Engram |
 | `d` | doctor checks |
@@ -110,7 +110,7 @@ Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log 
 | `g` | refresh (also re-reads the Main cloud section) |
 | `q` / `Esc` | quit (or go back / cancel a prompt) |
 
-The home screen is an Engram-style dashboard, top to bottom: a framed banner (`⇄ BRIDGE ONLINE`, or `⇄ BRIDGE DEGRADED` in red when a project's last run failed; `SYNC: OK n/m`, `SYNC: n FAILED`, `n PENDING`; BRIDGE in block letters; a tagline), a stats card (targets, projects routed, and, when not zero, ok, failed, pending remirror), the **Targets** list (targets and their projects with the last run: `✓ ok` / `✗ failed` / `never run`, the failure cause, the time at the right edge, a yellow `! remirror pending`) and the **Actions** menu (each item shows its letter key). All of it comes from the last-run data, never from running `doctor`.
+The home screen is an Engram-style dashboard, top to bottom: a framed banner (`⇄ BRIDGE ONLINE`, or `⇄ BRIDGE DEGRADED` in red when a project's last run failed or the config cannot be read, which shows `SYNC: ERROR`; `SYNC: OK n/m`, `SYNC: n FAILED`, `n PENDING`; BRIDGE in block letters; a tagline), a stats card (targets, projects routed, and, when not zero, ok, failed, pending remirror), the **Targets** list (targets and their projects with the last run: `✓ ok` / `✗ failed` / `never run`, the failure cause, the time at the right edge, a yellow `! remirror pending`) and the **Actions** menu (each item shows its letter key). All of it comes from the last-run data, never from running `doctor`.
 
 `Tab` (or `Shift-Tab`) moves the focus between Targets and Actions; the focused list has the lavender `▸`, the other one a dimmed `▸`. `Enter` on a target or project moves the focus to Actions with that row as the context (shown next to the **Actions** heading); `Enter` on an action runs exactly what its letter key runs. Every letter key in the table keeps working whichever list has the focus. The help bar shows `j/k: navigate • tab: focus • enter: select • s: sync • S: sync all • q: quit`, wrapping on narrow terminals.
 
@@ -141,7 +141,7 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - When the config is invalid, `doctor` still hides the token variable names it can read from the file.
 - Keychain / `secret-tool` lookups run without `ENGRAM_*` variables or other targets' token variables.
 - A target's token reaches only calls on that target's store. Never the source, never another target.
-- The source store is used only for `export`, enrollment status and project resolution.
+- The source store is used only for `export`, enrollment status, `engram projects list` (the read-only `source` view) and project resolution.
 - Source and target stores must be different directories. Both canonical paths and existing directory identities are checked.
 - Immediately before every write (import, sync, remirror, enroll), the target store must report **exactly one** `Server:` line equal to the configured server. This check runs without the token. A refused target stops before its next write; other targets still run.
 - Exit code `3` means a safety check stopped that project before its next write; earlier steps of the run may already have happened.

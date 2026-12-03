@@ -27,6 +27,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Gentle Shell (Pi) package `/engram-route`: list, add, remove, sync, session-start failure notice.
 - Documentation: README, guide, SECURITY, CONTRIBUTING, example configs, draft upstream comment.
 - Documentation audit: README, guide and Gentle Shell README checked against the commands' `--help` and the contract (the notebook model, exit codes, `tui` and `--json`, the full-banner size 39x77, `gentle-shell remove`); a task-oriented usage guide (`docs/guide.md`) and five screenshots of the real terminal panel rendered from a synthetic fixture (`docs/images/`).
+- Documentation verification fixes: the guide quick start keeps a project to run, enrollment and token-source repairs describe procedures that work, JSON/exit-code and Gentle Shell behaviour details match the code.
 
 ### Fixed
 

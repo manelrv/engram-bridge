@@ -11,7 +11,7 @@ All names, servers and paths below are placeholders (`personal`, `https://memory
 3. [Route a project](#5-route-projects) and [run the bridge](#6-run-it).
 4. [Schedule it](#7-schedule-it) and [check its health](#8-check-health) now and then.
 
-Prefer menus to commands? `engram-bridge tui` does all of this: [terminal panel](#9-the-terminal-panel).
+Prefer menus to commands? Once a config exists, `engram-bridge tui` covers syncing, adding, removing and moving projects, adding a target, doctor, the log and the main cloud view ([terminal panel](#9-the-terminal-panel)). `init`, `install-schedule` and uninstalling stay on the command line.
 
 ## 1. The notebook model
 
@@ -35,7 +35,7 @@ Engram keeps your memories in a **store** (a data directory) and can replicate *
 
 - The **main store** is the notebook your agents already use. Its projects can be enrolled in the main cloud with Engram's own `engram cloud enroll`. That is **not** the bridge's job.
 - A **target** is a second notebook with its own cloud server and token. The bridge copies the projects you list into it (`export` from main, `import` into the target store) and pushes it to the target's cloud.
-- A project goes to **one place only**: the main cloud *or* one target. The bridge refuses a project that the main store already replicates to its own cloud, and a project already listed in another target.
+- A project is routed to **one place only**: the main cloud *or* one target. That is a routing rule, not a recall: the bridge refuses a project that the main store already replicates to its own cloud and a project already listed in another target, but copies already pushed stay where they are (`remove` never deletes data or the target store's enrollment).
 - Several targets work the same way (for example one per client): each has its own store, server and token.
 
 | Term | Meaning |
@@ -107,9 +107,9 @@ engram-bridge target add personal --store ~/.engram-personal \
   --server https://memory.example.com --token-env MY_TARGET_TOKEN
 ```
 
-No token flag at all means a server without auth. A token needs an `https://` server (Engram never sends it over plain http); `http://localhost` is accepted only for token-less labs.
+No token flag at all means a server without auth. A token needs an `https://` server (Engram never sends it over plain http); plain `http://` is accepted only for token-less servers on `localhost` or `127.0.0.1` (any other `http://` host is a usage error, exit 2).
 
-`target add` also points the target store at its server (`engram cloud config --server URL`, sanitized environment, no token) and requires the store's `cloud status` to report exactly one `Server:` line equal to that URL, otherwise nothing is saved (exit 3). `--no-configure-store` skips this step; then run `ENGRAM_DATA_DIR=<store> engram cloud config --server URL` yourself (the bridge re-checks it before every write anyway).
+`target add` also points the target store at its server (`engram cloud config --server URL`, sanitized environment, no token) and requires the store's `cloud status` to report exactly one `Server:` line equal to that URL, otherwise no target registration is saved (exit 3). With `--token-stdin` the secret is stored *before* this server check and is not rolled back when it fails (see [`CONTRACT.md`](CONTRACT.md)). `--no-configure-store` skips this step; then run `ENGRAM_DATA_DIR=<store> engram cloud config --server URL` yourself (the bridge re-checks it before every write anyway).
 
 Then check the setup:
 
@@ -128,12 +128,11 @@ Fix anything marked `fail` ([troubleshooting](#troubleshooting)).
 ```bash
 engram-bridge add my-side-project --target personal   # enroll in the target store + add to its list
 engram-bridge list                                     # projects per target
-engram-bridge remove my-side-project                   # stop routing (never deletes data)
 engram-bridge project                                  # which project is this directory? "name -> personal" or "name -> not routed"
 engram-bridge project --cwd ~/code/notes               # …for another directory
 ```
 
-`add` is refused (exit 3) if the main store's cloud already has the project enrolled, if another target lists it, or if the target's server check fails. Project names are letters, digits, `.`, `_`, `-` (not starting with a symbol). The bridge never lists projects for you to pick: you route the current directory's project or type a name.
+`add` stops with exit 3 if the main store's cloud already has the project enrolled, if another target lists it, or if the target's server check fails. Project names are letters, digits, `.`, `_`, `-` (not starting with a symbol). The bridge never lists projects for you to pick: you route the current directory's project or type a name.
 
 Several targets (client A / client B):
 
@@ -160,6 +159,12 @@ engram-bridge run --project my-side-project
 
 `--target` and `--project` may each be given once. A failure is printed on stderr (`client-a/billing-api: FAILED: …`, or `REFUSED:` for a safety refusal) and exits non-zero; one target's failure does not block the others, and failed projects are retried on the next run. When an import *updates* existing records, the bridge re-pushes the project in full (`remirror`) and retries that until it succeeds (`status` shows `[remirror pending]`).
 
+To stop routing a project (the config entry only; data and the target store's enrollment stay):
+
+```bash
+engram-bridge remove my-side-project
+```
+
 ## 7. Schedule it
 
 ```bash
@@ -177,7 +182,7 @@ launchd agent (macOS) or systemd user timer (Linux). Unit files hold no tokens; 
 | `engram-bridge status` | Last result per project: `personal/notes: ok at 2026-12-03T09:30:12+01:00`, `client-a/billing-api: FAILED (context deadline exceeded) at …`, `[remirror pending]`, `never run`. |
 | `engram-bridge doctor` | Environment checks, one per line as `[ok\|warn\|fail] check-id (target): message`: engram binary and version, config, stores, server, `/health`, token, enrollment, schedule. |
 | `engram-bridge log [--lines N]` | Redacted tail of the scheduled-run log (macOS: `~/Library/Logs/engram-bridge.log`; Linux: the user journal), 50 lines by default, 1-500. |
-| `engram-bridge source` | Read-only list of the **main** store's projects: which are enrolled in Engram's own cloud, which are routed by the bridge, how many are local-only. Managed by Engram (`engram cloud enroll`), not by engram-bridge. |
+| `engram-bridge source` | Read-only list of the **main** store's projects: which are enrolled in Engram's own cloud, which are unknown, and only a count of how many are routed by the bridge and how many are local-only. Managed by Engram (`engram cloud enroll`), not by engram-bridge. |
 
 Every command except `tui` takes `--json` for scripts (see [`CONTRACT.md`](CONTRACT.md)).
 
@@ -187,7 +192,7 @@ Every command except `tui` takes `--json` for scripts (see [`CONTRACT.md`](CONTR
 
 ![The engram-bridge dashboard on a 100x52 terminal: banner with BRIDGE DEGRADED, SYNC: 1 FAILED and 1 PENDING, a stats card, the personal target with three projects marked ok and one with a remirror pending, the client-a target with billing-api failed with a timeout cause, the Actions menu with its letter keys, and a Main cloud preview of five projects.](images/dashboard-full.png)
 
-From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in red when a project's last run failed), a stats card, the **Targets** with each project's last run (`✓ ok`, `✗ failed` with its cause, `! remirror pending`, `never run`), the **Actions** menu and the read-only **Main cloud** section. The data comes from the last runs; nothing runs until you ask.
+From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in red when a project's last run failed or the config cannot be read, in which case it says `SYNC: ERROR`), a stats card, the **Targets** with each project's last run (`✓ ok`, `✗ failed` with its cause, `! remirror pending`, `never run`), the **Actions** menu and the read-only **Main cloud** section. The numbers come from the last runs, not from `doctor`. The Main cloud section is read from the main store at startup and on `g` (read only: one `engram projects list` plus one `cloud status --project` call per project, as `engram-bridge source` does). Nothing is synced until you ask.
 
 | Key | Action |
 |---|---|
@@ -197,7 +202,7 @@ From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in 
 | `s` / `S` | sync the selected project (or target) / sync everything |
 | `a` / `A` | add the current directory's project / a typed project name to the selected target |
 | `r` | remove the selected project from its target (asks; no data is deleted) |
-| `m` | move the selected project to another target (restored if the add is refused) |
+| `m` | move the selected project to another target (remove + add; if the add is refused the config is put back, best effort: the message says if it could not be) |
 | `t` | add a target (see below) |
 | `c` | Main cloud panel |
 | `d` | doctor panel |
@@ -209,7 +214,7 @@ From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in 
 
 ![The dashboard on an 80x24 terminal: a one-line header, the personal target with three projects, the Actions menu and the line Main cloud (Engram): 12 enrolled, 8 local-only.](images/dashboard-compact.png)
 
-**Main cloud.** The projects of your main store that are enrolled in Engram's own cloud are listed dimmed and cannot be selected: they are managed by Engram, not by the bridge. The dashboard previews 5; `c` opens the full list (enrolled `◇`, unknown `?`, and how many are local-only).
+**Main cloud.** The projects of your main store that are enrolled in Engram's own cloud are listed dimmed and cannot be selected: they are managed by Engram, not by the bridge. The dashboard previews up to five names (fewer when space is short); `c` opens the full list (enrolled `◇`, unknown `?`, and how many are local-only).
 
 ![The Main cloud panel: the note "managed by Engram, engram cloud enroll", twelve enrolled projects work-01 to work-12, and "8 local-only (not in any cloud)".](images/main-cloud.png)
 
@@ -217,7 +222,7 @@ From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in 
 
 ![The doctor panel: engram binary and version, config and stores are ok; the personal target is healthy; for client-a the server health and token checks fail with "timed out"; the schedule is not installed (warning).](images/doctor.png)
 
-**Add a target.** `t` asks for the name, store directory, server URL, Keychain service and account (macOS) or `secret-tool` attributes (Linux, `K=V K=V`), then the token. The token is masked (only `*` is shown), goes to the engine on stdin and is never in argv, config, logs or the screen. `Esc` cancels any prompt and nothing is written until you confirm the last one.
+**Add a target.** `t` asks for the name, store directory, server URL, Keychain service and account (macOS) or `secret-tool` attributes (Linux, `K=V K=V`), then the token. The token is masked (only `*` is shown), goes to the engine on stdin and is never in argv, config, logs or the screen. `Esc` on a later prompt (Keychain service, account, attributes, token) cancels at once. `Esc` on one of the first three prompts (name, store, server) still shows the remaining ones of those three before the whole thing is cancelled. Nothing is written until you press `Enter` on the token prompt.
 
 ![The add-target prompt at the bottom of the dashboard: "Token (hidden)" with a row of asterisks, and the hint "enter: confirm, esc: cancel".](images/add-target.png)
 
@@ -239,7 +244,7 @@ gentle-shell install git:github.com/manelrv/engram-bridge
 | `/engram-route sync` | Sync the current project now; `sync --all` syncs everything. |
 | `/engram-route tui` | Interactive panel: status (with doctor and the Main cloud block), sync, add, remove, move, log, add a target with a masked token. |
 
-`--project NAME` overrides the current project. If a sync fails (expired token, server down, old Engram), you get a short warning when a session starts instead of a silent failure. More: [`gentle-shell/README.md`](../gentle-shell/README.md).
+`--project NAME` overrides the current project for the table, `add`, `remove` and `sync` (it is rejected by `/engram-route tui`). If a sync fails (expired token, server down, old Engram), you get a short warning when a session starts instead of a silent failure. More: [`gentle-shell/README.md`](../gentle-shell/README.md).
 
 ## Configuration reference
 
@@ -271,16 +276,16 @@ Start with `engram-bridge doctor` (add `--json` for scripts). Each line is `[sta
 | `target.server_health` fail: TLS or certificate error | Certificate not trusted. | Check the URL; for a private CA set `SSL_CERT_FILE` (or add the CA to the system trust store). |
 | `target.token` fail: `token source … not found or empty` | Token source empty or missing. | Store the token again (Keychain, `secret-tool`, or the variable). |
 | `target.token` fail: `token rejected by server` | The server answered 401/403 to an authenticated probe: wrong, expired or revoked token. | Issue a new token, overwrite the stored item (macOS: `security add-generic-password -U -a "$USER" -s SERVICE -w`; Linux: `secret-tool store …` with the same attributes), run `doctor` again. |
-| `target.token` warn: `scheduled runs do not inherit your shell environment` | The schedule is installed but the token comes from an environment variable. | Move the token to the Keychain / `secret-tool` and re-add the target. |
-| 401 / unauthorized in a run error (exit 1) | Runtime authentication failure: nothing was pushed. `doctor` (`target.token`) catches it beforehand. | New token, as above. |
+| `target.token` warn: `scheduled runs do not inherit your shell environment` | The schedule is installed but the token comes from an environment variable. | Store the token in the Keychain / `secret-tool`, then change `targets[].token` in the config to `{"keychain": {"service": "…"}}` (or `secret_tool`): this keeps the project list. Re-running `target add` for the same name fails (`duplicate target name`, exit 2); `target remove NAME` first drops the target's project list, so run `engram-bridge list` beforehand and `engram-bridge add PROJECT --target NAME` each project again afterwards. |
+| 401 / unauthorized in a run error (exit 1) | Runtime authentication failure: that project's sync to the cloud is rejected (exit 1; under `--json` the message is in `results[].error`). Other targets and projects still run and may succeed. `doctor` (`target.token`) catches it beforehand. | New token, as above. |
 | `invalid character '\x1f'` in a sync error | The cloud server is older than the client and cannot read the newer sync format. **Old Engram server.** | Upgrade the server to the client's version (3.7+). |
-| `target.enrollment` fail: `… is not enrolled in the target store` | Project listed but not enrolled in the target store. | `engram-bridge add PROJECT --target NAME`, or `ENGRAM_DATA_DIR=<target store> engram cloud enroll PROJECT`. |
+| `target.enrollment` fail: `… is not enrolled in the target store` | Project listed but not enrolled in the target store. | `add` does nothing for a project that is already routed (it exits 0 with `… is already in target NAME`). Run `engram-bridge remove PROJECT`, then `engram-bridge add PROJECT --target NAME` (this runs `engram cloud enroll` on the target store), or enroll directly: `ENGRAM_DATA_DIR=<target store> engram cloud enroll PROJECT`. |
 | `target.enrollment` fail: `… is enrolled in the source store's cloud` | The main store already replicates that project to its own cloud; bridging would duplicate it elsewhere. | `ENGRAM_DATA_DIR=<main store> engram cloud unenroll PROJECT` if that is intended, or `engram-bridge remove PROJECT`. |
 | `add` / `run` refused (exit 3) | A safety guard fired before that project's next write; the message names it. Earlier steps of the run may already have happened. | Fix the cause named in the message. |
 | `--token-stdin needs a piped token, not an interactive terminal` (exit 2) | The token would be echoed. | Pipe it (`printf '%s' "$TOKEN" \| …`) or use `engram-bridge tui`. |
 | `token source … is already used by target …` (exit 3) | Another target uses the same Keychain service and account (or `secret-tool` attributes); storing would overwrite its token. | Use a different service name or attributes for this target. |
 | `tui needs an interactive terminal` (exit 2); `terminal too small` | No TTY, or the window is too small. | Run it in a real terminal; enlarge the window (39 rows by 77 columns for the full banner). |
-| `schedule.installed` warn | No launchd agent / systemd timer, or an unsupported platform. | `engram-bridge install-schedule`. |
+| `schedule.installed` warn | No launchd agent / systemd timer, one installed but not loaded or enabled, or an unsupported platform. | `engram-bridge install-schedule`. |
 | Pending remirror in `status` | An update needs a full re-push that failed. | Fix the error shown; the next run retries. |
 
 ## Exit codes
@@ -292,7 +297,7 @@ Start with `engram-bridge doctor` (add `--json` for scripts). Each line is `[sta
 | `2` | Usage or configuration error (bad flags, invalid or missing config, `tui` without a TTY, unknown project or target to remove). `doctor` exits `2` when the config itself is invalid. |
 | `3` | Safety refusal: a guard stopped that project before its next write (wrong server, project enrolled elsewhere, unsupported Engram, secret already used…). Earlier steps of the run may already have happened. For `run`, `3` wins over `1`. |
 
-Under `--json`, errors are one JSON document on stdout: `{"contract": 1, "ok": false, "error": "…"}`.
+Under `--json`, usage, configuration and safety errors are one JSON document on stdout: `{"contract": 1, "ok": false, "error": "…"}`. `run` failures are reported per project in `results[].error`, and `doctor` returns its `checks` also with exits 1 and 2.
 
 ## Uninstall
 
