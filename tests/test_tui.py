@@ -574,8 +574,8 @@ class Look(ModelBase):
             m = self.model()
             with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
                 tui._loop(scr, c, m)
-            marked = [[i for i, l in enumerate(f) if l.startswith("▸") and i < 7] for f in scr.frames]  # the Targets list
-            self.assertEqual(marked, [[2], [3], [4], [5], [4]])
+            marked = [[i for i, l in enumerate(f) if l.startswith("  ▸") and i < 8] for f in scr.frames]  # Targets list
+            self.assertEqual(marked, [[3], [4], [5], [6], [5]])
 
     def test_j_and_k_scroll_the_doctor_view(self):
         lines = ["[ok] line %d" % i for i in range(30)]
@@ -629,8 +629,8 @@ class Look(ModelBase):
     @staticmethod
     def cursors(frame):
         """(line of the Targets cursor, line of the Actions cursor) of a frame."""
-        actions = next(i for i, l in enumerate(frame) if l.startswith("Actions"))
-        marks = [i for i, l in enumerate(frame) if l.startswith("▸")]
+        actions = next(i for i, l in enumerate(frame) if l.startswith("  Actions"))
+        marks = [i for i, l in enumerate(frame) if l.startswith("  ▸")]
         return [i for i in marks if i < actions][0], [i for i in marks if i > actions][0]
 
     def test_stats_come_from_the_last_runs(self):
@@ -678,8 +678,8 @@ class Look(ModelBase):
         look = self.uni(fake_curses(256))
         scr = self.frame(look, rows=40, cols=100)
         lines = scr.lines()
-        self.assertEqual(tui.BANNER[0], "████▄  ████▄  ███  ████▄  ▄████  █████")
-        self.assertEqual(tui.BANNER[3], "████▀  █   █  ███  ████▀  ▀███▀  █████")
+        self.assertEqual(tui.BANNER[0], "██████    ██████    ██████  ██████      ██████  ████████")
+        self.assertEqual(tui.BANNER[3], "████████  ██    ██  ██████  ██████      ██████  ████████")
         self.assertTrue(lines[0].startswith("╔═") and lines[0].endswith("═╗"), lines[0])
         self.assertTrue(lines[7].startswith("╚═") and lines[7].endswith("═╝"), lines[7])
         for i, row in enumerate(tui.BANNER):
@@ -688,6 +688,31 @@ class Look(ModelBase):
         self.assertEqual(tui.BANDS, ("section", "title", "band_blue", "num"))  # pink, lavender, blue, teal
         self.assertEqual(lines[6][1:].strip(" ║"), "> engram-bridge %s — every memory, its cloud" % tui.__version__)
         self.assertEqual(scr.attr_of("> engram-bridge"), look.theme.attr("idle", True))
+
+    def test_font_is_only_full_blocks_and_spaces_on_a_pixel_grid(self):
+        for letter, rows in tui.FONT.items():
+            self.assertEqual(len(rows), 4, letter)
+            self.assertEqual(len({len(r) for r in rows}), 1, letter)  # every row of a letter is as wide
+            self.assertEqual(len(rows[0]) % 2, 0, letter)  # a pixel is two columns
+            for row in rows:
+                self.assertLessEqual(set(row), {"█", " "}, (letter, row))
+        self.assertEqual(set("BRIDGE"), set(tui.FONT))
+        self.assertEqual(len(tui.BANNER), 4)
+        self.assertEqual(len({len(r) for r in tui.BANNER}), 1)
+        for row in tui.BANNER:
+            self.assertLessEqual(set(row), {"█", " "}, row)
+            self.assertFalse(set(row) & set("▀▄"), row)
+        self.assertEqual("".join(tui.BANNER).count("█") % 2, 0)
+
+    def test_banner_fits_the_frame_at_80_columns(self):
+        scr = self.frame(self.uni(), rows=40, cols=80 - 2 * tui.MARGIN_SIDE)  # the room inside the margin
+        lines = scr.lines()
+        self.assertEqual(len(lines[0]), tui.BANNER_WIDTH)
+        self.assertLessEqual(len(lines[0]), 80 - 2 * tui.MARGIN_SIDE - 1)
+        for i, row in enumerate(tui.BANNER):
+            self.assertIn(row, lines[2 + i])
+            self.assertTrue(lines[2 + i].endswith("║"), lines[2 + i])
+        self.assertLessEqual(len(tui.BANNER[0]) + 6, tui.BANNER_WIDTH)
 
     def test_banner_falls_back_to_plain_text_in_ascii(self):
         ascii_look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
@@ -702,13 +727,70 @@ class Look(ModelBase):
 
     def test_full_layout_only_when_there_is_room(self):
         look = self.uni()
-        for rows, cols, full in ((36, 60, True), (45, 140, True), (35, 100, False), (36, 59, False), (24, 80, False)):
+        for rows, cols, full in ((36, 64, True), (45, 140, True), (35, 100, False), (36, 63, False), (24, 80, False)):
             lay = tui._layout(rows, cols, look, tui.stats_of(self.model()), 5)
             self.assertEqual(lay.full, full, (rows, cols))
             scr = self.frame(look, rows=rows, cols=cols)
             self.assertEqual(any(tui.BANNER[0] in l for l in scr.lines()), full, (rows, cols))
             self.assertEqual(scr.lines()[0].startswith("⇄ engram-bridge"), not full, (rows, cols))
             self.assertTrue(any("broken" in l for l in scr.lines()), (rows, cols))
+
+    # --- the outer margin (L48): 1 row on top, 2 columns on each side, around the whole dashboard ---
+    def test_margin_around_the_full_dashboard(self):
+        scr = self.drive([ord("q")], rows=40, cols=100)
+        lines = scr.frames[-1]
+        self.assertEqual(lines[0], "")  # the row above everything is empty
+        self.assertTrue(lines[1].startswith("  ╔"), lines[1])  # first content at column 2
+        self.assertTrue(all(l == "" or l.startswith("  ") and not l.startswith("   ╔") for l in lines), lines)
+        self.assertTrue(all(len(l) <= 100 - 2 - 1 for l in lines), max(map(len, lines)))  # the right margin is kept
+        self.assertTrue(lines[-1].startswith("  j/k: navigate"), lines[-1])
+
+    def test_margin_around_the_compact_dashboard(self):
+        scr = self.drive([ord("q")], rows=24, cols=80)
+        lines = scr.frames[-1]
+        self.assertEqual(lines[0], "")
+        self.assertTrue(lines[1].startswith("  ⇄ engram-bridge"), lines[1])
+        self.assertTrue(all(l == "" or l.startswith("  ") for l in lines), lines)
+        self.assertTrue(all(len(l) <= 80 - 2 - 1 for l in lines), max(map(len, lines)))
+
+    def test_the_painted_background_fills_the_margin(self):
+        c = fake_curses(256)
+        scr = FakeScreen(40, 100, [ord("q")])
+        m = self.model()
+        with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
+            tui._loop(scr, c, m)
+        bg = {x[1]: x[3] for x in c.calls if x[0] == "pair"}
+        base = tui.nearest_256(tui.PALETTE["base"])
+        for y, x in ((0, 0), (0, 50), (0, 99), (10, 0), (10, 1), (10, 98), (10, 99), (39, 0), (39, 99)):
+            self.assertEqual(bg[(scr.cell_frames[-1][(y, x)][1] & c.A_COLOR) >> 8], base, (y, x))
+
+    def test_the_too_small_threshold_counts_the_margin(self):
+        for rows, cols, fits in ((24, 80, True), (8, 80, True), (7, 80, False), (8, 20, False)):  # a terminal of rows x cols
+            scr = self.drive([ord("q")], rows=rows, cols=cols)
+            self.assertEqual(any("terminal too small" in l for l in scr.frames[-1]), not fits, (rows, cols))
+        inner = tui.Inset(FakeScreen(10, 84))
+        self.assertEqual(inner.getmaxyx(), (9, 80))
+        self.assertFalse(tui._too_small(tui.Inset(FakeScreen(10, 84))))
+        self.assertTrue(tui._too_small(tui.Inset(FakeScreen(5, 84))))  # four rows of panel plus the margin row
+
+    def test_the_full_banner_needs_the_room_inside_the_margin(self):
+        for rows, cols, full in ((37, 68, True), (36, 68, False), (37, 67, False)):
+            scr = self.drive([ord("q")], rows=rows, cols=cols)
+            self.assertEqual(any(tui.BANNER[0] in l for l in scr.frames[-1]), full, (rows, cols))
+
+    def test_prompts_and_panels_sit_inside_the_margin(self):
+        tui._LOOK = self.uni()
+        scr = FakeScreen(24, 84, [ord("x"), 10])
+        tui._prompt(tui.Inset(scr), fake_curses(0), "Name")
+        frame = scr.frames[-1]
+        self.assertTrue(frame[-3].startswith("  ╭─ Name ─"), frame[-3])
+        self.assertTrue(frame[-2].startswith("  │ x"), frame[-2])
+        scr = FakeScreen(12, 64, [ord("q")])
+        tui._show(tui.Inset(scr), curses, "doctor", ["[ok] a: fine"], checks=True)
+        frame = scr.frames[0]
+        self.assertEqual(frame[0], "")
+        self.assertTrue(frame[1].startswith("  ╭─ doctor ─"), frame[1])
+        self.assertTrue(frame[2].startswith("  │ ✓ a: fine"), frame[2])
 
     def test_compact_header_at_80x24_still_shows_every_target_and_the_menu(self):
         lines = self.frame(self.uni(), rows=24, cols=80).lines()
@@ -733,25 +815,25 @@ class Look(ModelBase):
         self.assertIn("1/41", top[1])
 
     def test_actions_menu_hides_when_there_is_no_room_and_tab_does_nothing(self):
-        scr = FakeScreen(9, 80, [9, ord("j"), ord("q")])
+        scr = FakeScreen(10, 84, [9, ord("j"), ord("q")])  # 9 x 80 inside the margin
         m = self.model()
         with mock.patch.object(m, "refresh"), mock.patch.object(tui, "glyphs", return_value=tui.UNICODE):
             tui._loop(scr, fake_curses(0, has_colors=False), m)
         self.assertFalse(any(l.startswith("Actions") for f in scr.frames for l in f))
-        self.assertEqual([[i for i, l in enumerate(f) if l.startswith("▸")] for f in scr.frames], [[2], [2], [3]])
+        self.assertEqual([[i for i, l in enumerate(f) if l.startswith("  ▸")] for f in scr.frames], [[3], [3], [4]])
 
     def test_tab_switches_focus_between_targets_and_actions(self):
         keys = [ord("j"), 9, ord("j"), ord("j"), 9, ord("k"), ord("q")]
         scr = self.drive(keys, colours=256)
         self.assertEqual([self.cursors(f) for f in scr.frames],
-                         [(2, 8), (3, 8), (3, 8), (3, 9), (3, 10), (3, 10), (2, 10)])
+                         [(3, 9), (4, 9), (4, 9), (4, 10), (4, 11), (4, 11), (3, 11)])
         th = tui.Theme(fake_curses(256))
-        focused = lambda i, which: scr.cell_frames[i][(self.cursors(scr.frames[i])[which], 0)][1]
+        focused = lambda i, which: scr.cell_frames[i][(self.cursors(scr.frames[i])[which], 2)][1]
         self.assertEqual((focused(1, 0), focused(1, 1)), (th.attr("selected"), th.attr("muted")))  # Targets focus
         self.assertEqual((focused(3, 0), focused(3, 1)), (th.attr("muted"), th.attr("selected")))  # Actions focus
         self.assertEqual((focused(5, 0), focused(5, 1)), (th.attr("selected"), th.attr("muted")))  # back
         scr = self.drive([curses.KEY_BTAB, ord("j"), ord("q")])  # Shift-Tab switches too
-        self.assertEqual([self.cursors(f) for f in scr.frames], [(2, 8), (2, 8), (2, 9)])
+        self.assertEqual([self.cursors(f) for f in scr.frames], [(3, 9), (3, 9), (3, 10)])
 
     def test_enter_on_an_action_runs_the_same_code_path_as_its_letter_key(self):
         letters = {key: [ord(key), ord("q")] for _, key in tui.ACTIONS}
@@ -778,19 +860,19 @@ class Look(ModelBase):
         with mock.patch.object(m, "sync", return_value=(True, "synced")) as sync:
             scr = self.drive([ord("j"), ord("j"), 9, 10, ord("q")], model=m)
         sync.assert_called_once_with("alpha", "broken")
-        self.assertIn("✓ synced", scr.frames[-1][-len(tui.wrap_help(80)) - 1])
+        self.assertIn("✓ synced", scr.frames[-1][-len(tui.wrap_help(76)) - 1])  # 80 columns minus the margin
 
     def test_enter_on_a_project_moves_focus_to_actions_with_that_project_as_context(self):
         m = self.model()
         with mock.patch.object(m, "sync", return_value=(True, "synced")) as sync:
             scr = self.drive([ord("j"), 10, 10, ord("q")], model=m, colours=256)
         before, after = scr.frames[1], scr.frames[2]
-        self.assertTrue(next(l for l in before if l.startswith("Actions")).rstrip().endswith("alpha/ok-one"))
-        self.assertEqual(self.cursors(before), (3, 8))
+        self.assertTrue(next(l for l in before if l.startswith("  Actions")).rstrip().endswith("alpha/ok-one"))
+        self.assertEqual(self.cursors(before), (4, 9))
         th = tui.Theme(fake_curses(256))
-        self.assertEqual(scr.cell_frames[1][(3, 0)][1], th.attr("selected"))   # Targets focus
-        self.assertEqual(scr.cell_frames[2][(3, 0)][1], th.attr("muted"))      # Enter moved it to Actions
-        self.assertEqual(scr.cell_frames[2][(8, 0)][1], th.attr("selected"))
+        self.assertEqual(scr.cell_frames[1][(4, 2)][1], th.attr("selected"))   # Targets focus
+        self.assertEqual(scr.cell_frames[2][(4, 2)][1], th.attr("muted"))      # Enter moved it to Actions
+        self.assertEqual(scr.cell_frames[2][(9, 2)][1], th.attr("selected"))
         sync.assert_called_once_with("alpha", "ok-one")  # the second Enter ran the first action on that project
 
     def test_letter_keys_work_whichever_section_has_focus(self):
@@ -947,6 +1029,32 @@ class CursesSmoke(Base):
                 proc.kill()
                 proc.wait()
             os.close(master)
+
+    def test_real_terminal_keeps_the_outer_margin_in_both_layouts(self):
+        self.write_config([self.target("alpha", "tA", ["a"])])
+        for rows, cols, first in ((40, 100, "╔"), (24, 80, "⇄")):
+            with self.subTest(rows=rows, cols=cols):
+                master, slave = pty.openpty()
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+                env = dict(os.environ, TERM="xterm", PYTHONPATH=os.path.join(ROOT, "src"))
+                proc = subprocess.Popen([sys.executable, "-m", "engram_bridge.cli", "tui"], stdin=slave,
+                                        stdout=slave, stderr=slave, env=env, close_fds=True)
+                os.close(slave)
+                try:
+                    shown = self.read_until(master, b": quit")
+                    shown += self.read_until(master, b"\0", 0.5)
+                    lines = screen_text(shown, rows, cols)
+                    self.assertEqual(lines[0], "")
+                    self.assertTrue(lines[1].startswith("  " + first), lines[1])
+                    self.assertTrue(all(l == "" or l.startswith("  ") for l in lines), lines)
+                    os.write(master, b"q")
+                    self.read_until(master, b"\0", 2)
+                    self.assertEqual(proc.wait(timeout=10), 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+                    os.close(master)
 
     def test_tiny_terminal_shows_a_message_and_quits_cleanly(self):
         self.write_config([self.target("alpha", "tA", ["a"])])

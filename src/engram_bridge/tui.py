@@ -45,15 +45,18 @@ ROLES = {
     "band_blue": ("blue", "A_BOLD", "COLOR_BLUE", "A_BOLD"),
 }
 
-# BRIDGE in 4-row block letters, joined by two spaces.
-FONT = {
-    "B": ("████▄", "█▄▄▄▀", "█   █", "████▀"),
-    "R": ("████▄", "█▄▄▄▀", "█  ▀▄", "█   █"),
-    "I": ("███", "▄█▄", " █ ", "███"),
-    "D": ("████▄", "█   █", "█   █", "████▀"),
-    "G": ("▄████", "█    ", "█  ▀█", "▀███▀"),
-    "E": ("█████", "█▄▄▄ ", "█    ", "█████"),
+# BRIDGE in 4-row block letters on a pixel grid (# = pixel), like the Engram logo: each pixel is two full blocks
+# wide, letters are one blank pixel apart, and only `\u2588` and spaces are used (no half blocks).
+PIXELS = {
+    "B": ("###.", "#..#", "###.", "####"),
+    "R": ("###.", "#..#", "###.", "#..#"),
+    "I": ("###", ".#.", ".#.", "###"),
+    "D": ("###.", "#..#", "#..#", "###."),
+    "G": (".###", "#...", "#.##", ".###"),
+    "E": ("####", "###.", "#...", "####"),
 }
+FONT = {c: tuple("".join("\u2588\u2588" if p == "#" else "  " for p in row) for row in rows)
+        for c, rows in PIXELS.items()}
 BANNER = tuple("  ".join(FONT[c][i] for c in "BRIDGE") for i in range(4))
 BANDS = ("section", "title", "band_blue", "num")  # pink, lavender, blue, teal
 UNICODE = {"cursor": "\u25b8 ", "ok": "\u2713", "fail": "\u2717", "warn": "!", "sep": " \u2022 ", "rule": "\u2500",
@@ -366,8 +369,9 @@ HELP_ITEMS = ("j/k: navigate", "tab: focus", "enter: select", "s: sync", "S: syn
 ACTIONS = (("Sync selected", "s"), ("Sync all", "S"), ("Add current dir project", "a"), ("Add typed project", "A"),
            ("Remove", "r"), ("Move", "m"), ("Add target", "t"), ("Doctor", "d"), ("Log", "l"), ("Refresh", "g"),
            ("Quit", "q"))
-FULL_ROWS, FULL_COLS = 36, 60  # the banner and the stats card need this room; below it the header is one line
-BANNER_WIDTH = 76
+FULL_ROWS, FULL_COLS = 36, 64  # the banner and the stats card need this room; below it the header is one line
+BANNER_WIDTH = 68
+MARGIN_TOP, MARGIN_SIDE = 1, 2  # outer margin around the whole dashboard, as in the Engram TUI
 HELP = SEP.join(HELP_ITEMS)
 
 
@@ -389,6 +393,34 @@ def wrap_help(width):
         else:
             current = current + SEP + item if current else item
     return tuple(lines + [current])
+
+
+class Inset:
+    """The screen minus the outer margin (MARGIN_TOP rows on top, MARGIN_SIDE columns on each side): everything the
+    panel draws goes through it, so sizes and coordinates already account for the margin. `outer` is the whole
+    screen, which the painted background fills."""
+
+    def __init__(self, outer):
+        self.outer = outer
+
+    def getmaxyx(self):
+        h, w = self.outer.getmaxyx()
+        return max(0, h - MARGIN_TOP), max(0, w - 2 * MARGIN_SIDE)
+
+    def addnstr(self, y, x, text, n, attr=0):
+        self.outer.addnstr(y + MARGIN_TOP, x + MARGIN_SIDE, text, n, attr)
+
+    def move(self, y, x):
+        self.outer.move(y + MARGIN_TOP, x + MARGIN_SIDE)
+
+    def erase(self):
+        self.outer.erase()
+
+    def refresh(self):
+        self.outer.refresh()
+
+    def getch(self):
+        return self.outer.getch()
 
 
 _CANVAS = 0  # the attribute of the painted base colour (0: nothing painted); what a cell without a style gets
@@ -797,7 +829,8 @@ def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
     stats = stats_of(model)
     lay = _layout(h, w, look, stats, len(rows))
     if not lay:
-        _put(scr, 0, 0, "terminal too small", w - 1)  # nothing else on screen
+        whole = getattr(scr, "outer", scr)  # the message gets the whole screen, margin included
+        _put(whole, 0, 0, "terminal too small", whole.getmaxyx()[1] - 1)
         return False
     width = w - 1
     path = clean(model.config_in_use())
@@ -849,6 +882,7 @@ def _paint(scr, look):
     if not _CANVAS:
         return
     import curses
+    scr = getattr(scr, "outer", scr)  # the margin is painted too
     h, w = scr.getmaxyx()
     for y in range(h):
         _put(scr, y, 0, " " * w, w, _CANVAS)
@@ -895,8 +929,9 @@ def _cursor(curses, visibility):
     except curses.error:
         pass
 
-def _loop(scr, curses, model):
+def _loop(screen, curses, model):
     global _LOOK
+    scr = Inset(screen)
     _cursor(curses, 0)
     _LOOK = look = make_look(curses)
     model.refresh()
