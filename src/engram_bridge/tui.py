@@ -331,7 +331,7 @@ class Model:
                                                     c["message"])) for c in doc["checks"]]
 
 
-HELP_ITEMS = ("j/k: move", "s: sync selected", "S: sync all", "a: add current dir project",
+HELP_ITEMS = ("j/k: navigate", "s: sync selected", "S: sync all", "a: add current dir project",
               "A: add typed project", "r: remove", "m: move", "t: add target", "d: doctor", "l: log", "g: refresh",
               "q: quit")
 HELP = SEP.join(HELP_ITEMS)
