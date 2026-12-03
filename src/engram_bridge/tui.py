@@ -45,20 +45,20 @@ ROLES = {
     "band_blue": ("blue", "A_BOLD", "COLOR_BLUE", "A_BOLD"),
 }
 
-# BRIDGE in 4-row block letters on a pixel grid (# = pixel), like the Engram logo: each pixel is two full blocks
+# BRIDGE in 5-row block letters on a pixel grid (# = pixel), like the Engram logo: each pixel is two full blocks
 # wide, letters are one blank pixel apart, and only `\u2588` and spaces are used (no half blocks).
 PIXELS = {
-    "B": ("###.", "#..#", "###.", "####"),
-    "R": ("###.", "#..#", "###.", "#..#"),
-    "I": ("###", ".#.", ".#.", "###"),
-    "D": ("###.", "#..#", "#..#", "###."),
-    "G": (".###", "#...", "#.##", ".###"),
-    "E": ("####", "###.", "#...", "####"),
+    "B": ("####.", "#...#", "####.", "#...#", "####."),
+    "R": ("####.", "#...#", "####.", "#..#.", "#...#"),
+    "I": ("###", ".#.", ".#.", ".#.", "###"),
+    "D": ("###..", "#..#.", "#...#", "#..#.", "###.."),
+    "G": (".###.", "#....", "#.###", "#...#", ".###."),
+    "E": ("#####", "#....", "####.", "#....", "#####"),
 }
 FONT = {c: tuple("".join("\u2588\u2588" if p == "#" else "  " for p in row) for row in rows)
         for c, rows in PIXELS.items()}
-BANNER = tuple("  ".join(FONT[c][i] for c in "BRIDGE") for i in range(4))
-BANDS = ("section", "title", "band_blue", "num")  # pink, lavender, blue, teal
+BANNER = tuple("  ".join(FONT[c][i] for c in "BRIDGE") for i in range(5))
+BANDS = ("section", "title", "band_blue", "num", "num")  # pink, lavender, blue, teal, teal
 UNICODE = {"cursor": "\u25b8 ", "ok": "\u2713", "fail": "\u2717", "warn": "!", "sep": " \u2022 ", "rule": "\u2500",
            "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026",
            "dbox": ("\u2554", "\u2557", "\u255a", "\u255d", "\u2551", "\u2550"), "swap": "\u21c4", "dash": "\u2014",
@@ -369,8 +369,8 @@ HELP_ITEMS = ("j/k: navigate", "tab: focus", "enter: select", "s: sync", "S: syn
 ACTIONS = (("Sync selected", "s"), ("Sync all", "S"), ("Add current dir project", "a"), ("Add typed project", "A"),
            ("Remove", "r"), ("Move", "m"), ("Add target", "t"), ("Doctor", "d"), ("Log", "l"), ("Refresh", "g"),
            ("Quit", "q"))
-FULL_ROWS, FULL_COLS = 36, 64  # the banner and the stats card need this room; below it the header is one line
-BANNER_WIDTH = 68
+FULL_ROWS, FULL_COLS = 38, 73  # the banner and the stats card need this room; below it the header is one line
+BANNER_WIDTH = 74
 MARGIN_TOP, MARGIN_SIDE = 1, 2  # outer margin around the whole dashboard, as in the Engram TUI
 HELP = SEP.join(HELP_ITEMS)
 
@@ -740,7 +740,7 @@ class Layout(NamedTuple):
 
 
 def banner_height(look):
-    return len(look.g["banner"]) + 4  # border, status row, letters, tagline, border
+    return len(look.g["banner"]) + 6  # border, status row, blank, letters, blank, tagline, border
 
 
 def _layout(h, w, look, stats, count):
@@ -783,9 +783,9 @@ def _draw_banner(scr, look, width, stats, error):
     parts = sync_parts(stats, error)
     _parts(scr, 1, bw - 3 - sum(len(t) for t, _ in parts) - 2 * (len(parts) - 1), parts, surface)
     for i, row in enumerate(rows):
-        _seg(scr, 2 + i, 3, row, surface(BANDS[i]))
+        _seg(scr, 3 + i, 3, row, surface(BANDS[i]))
     tagline = "> engram-bridge %s %s every memory, its cloud" % (__version__, g["dash"])
-    _seg(scr, 2 + len(rows), 3, _fit(tagline, bw - 6, g["more"]), surface("idle"))
+    _seg(scr, 4 + len(rows), 3, _fit(tagline, bw - 6, g["more"]), surface("idle"))
 
 
 def _draw_card(scr, look, y, width, stats):

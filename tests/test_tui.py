@@ -644,13 +644,13 @@ class Look(ModelBase):
 
     def test_stats_card_shows_right_aligned_numbers_and_omits_zero_lines(self):
         lines = self.frame(self.uni(), rows=40, cols=100).lines()
-        self.assertTrue(lines[8].startswith("╭") and lines[14].startswith("╰"), lines[8:15])
-        for line, want in zip(lines[9:14], ("   1  target", "   4  projects routed", "   2  ok", "   1  failed",
+        self.assertTrue(lines[11].startswith("╭") and lines[17].startswith("╰"), lines[11:18])
+        for line, want in zip(lines[12:17], ("   1  target", "   4  projects routed", "   2  ok", "   1  failed",
                                            "   1  pending remirror")):
             self.assertRegex(line, r"^│ %s +│$" % want)
         quiet = self.frame(self.uni(), rows=40, cols=100, model=self.model_of([self.PROJECTS[3]])).lines()
-        self.assertEqual([l.rstrip(" │") for l in quiet[9:11]], ["│    1  target", "│    1  project routed"])
-        self.assertTrue(quiet[11].startswith("╰"), quiet[11])
+        self.assertEqual([l.rstrip(" │") for l in quiet[12:14]], ["│    1  target", "│    1  project routed"])
+        self.assertTrue(quiet[14].startswith("╰"), quiet[14])
 
     def test_status_row_degraded_when_a_run_failed(self):
         look = self.uni(fake_curses(256))
@@ -678,26 +678,27 @@ class Look(ModelBase):
         look = self.uni(fake_curses(256))
         scr = self.frame(look, rows=40, cols=100)
         lines = scr.lines()
-        self.assertEqual(tui.BANNER[0], "██████    ██████    ██████  ██████      ██████  ████████")
-        self.assertEqual(tui.BANNER[3], "████████  ██    ██  ██████  ██████      ██████  ████████")
+        self.assertEqual(tui.BANNER[0], "████████    ████████    ██████  ██████        ██████    ██████████")
+        self.assertEqual(tui.BANNER[4], "████████    ██      ██  ██████  ██████        ██████    ██████████")
         self.assertTrue(lines[0].startswith("╔═") and lines[0].endswith("═╗"), lines[0])
-        self.assertTrue(lines[7].startswith("╚═") and lines[7].endswith("═╝"), lines[7])
+        self.assertTrue(lines[10].startswith("╚═") and lines[10].endswith("═╝"), lines[10])
+        self.assertEqual((lines[2][1:-1].strip(" ║"), lines[8][1:-1].strip(" ║")), ("", ""))  # a blank row above and below
         for i, row in enumerate(tui.BANNER):
-            self.assertEqual(lines[2 + i][1:].strip(" ║"), row.strip())
+            self.assertEqual(lines[3 + i][1:].strip(" ║"), row.strip())
             self.assertEqual(scr.attr_of(row), look.theme.attr(tui.BANDS[i], True))
-        self.assertEqual(tui.BANDS, ("section", "title", "band_blue", "num"))  # pink, lavender, blue, teal
-        self.assertEqual(lines[6][1:].strip(" ║"), "> engram-bridge %s — every memory, its cloud" % tui.__version__)
+        self.assertEqual(tui.BANDS, ("section", "title", "band_blue", "num", "num"))  # pink, lavender, blue, teal, teal
+        self.assertEqual(lines[9][1:].strip(" ║"), "> engram-bridge %s — every memory, its cloud" % tui.__version__)
         self.assertEqual(scr.attr_of("> engram-bridge"), look.theme.attr("idle", True))
 
     def test_font_is_only_full_blocks_and_spaces_on_a_pixel_grid(self):
         for letter, rows in tui.FONT.items():
-            self.assertEqual(len(rows), 4, letter)
+            self.assertEqual(len(rows), 5, letter)
             self.assertEqual(len({len(r) for r in rows}), 1, letter)  # every row of a letter is as wide
             self.assertEqual(len(rows[0]) % 2, 0, letter)  # a pixel is two columns
             for row in rows:
                 self.assertLessEqual(set(row), {"█", " "}, (letter, row))
         self.assertEqual(set("BRIDGE"), set(tui.FONT))
-        self.assertEqual(len(tui.BANNER), 4)
+        self.assertEqual(len(tui.BANNER), 5)
         self.assertEqual(len({len(r) for r in tui.BANNER}), 1)
         for row in tui.BANNER:
             self.assertLessEqual(set(row), {"█", " "}, row)
@@ -710,8 +711,8 @@ class Look(ModelBase):
         self.assertEqual(len(lines[0]), tui.BANNER_WIDTH)
         self.assertLessEqual(len(lines[0]), 80 - 2 * tui.MARGIN_SIDE - 1)
         for i, row in enumerate(tui.BANNER):
-            self.assertIn(row, lines[2 + i])
-            self.assertTrue(lines[2 + i].endswith("║"), lines[2 + i])
+            self.assertIn(row, lines[3 + i])
+            self.assertTrue(lines[3 + i].endswith("║"), lines[3 + i])
         self.assertLessEqual(len(tui.BANNER[0]) + 6, tui.BANNER_WIDTH)
 
     def test_banner_falls_back_to_plain_text_in_ascii(self):
@@ -720,14 +721,14 @@ class Look(ModelBase):
         text = "\n".join(lines)
         self.assertTrue(text.isascii(), text)
         self.assertEqual(tui.ASCII["banner"], ("BRIDGE",))
-        self.assertEqual(lines[2][1:].strip(" |"), "BRIDGE")
+        self.assertEqual(lines[3][1:].strip(" |"), "BRIDGE")
         self.assertIn("<> BRIDGE DEGRADED", lines[1])
-        self.assertTrue(lines[0].startswith("+=") and lines[4].startswith("+="), lines[:5])
-        self.assertEqual(lines[3][1:].strip(" |"), "> engram-bridge %s - every memory, its cloud" % tui.__version__)
+        self.assertTrue(lines[0].startswith("+=") and lines[6].startswith("+="), lines[:7])
+        self.assertEqual(lines[5][1:].strip(" |"), "> engram-bridge %s - every memory, its cloud" % tui.__version__)
 
     def test_full_layout_only_when_there_is_room(self):
         look = self.uni()
-        for rows, cols, full in ((36, 64, True), (45, 140, True), (35, 100, False), (36, 63, False), (24, 80, False)):
+        for rows, cols, full in ((38, 73, True), (45, 140, True), (37, 100, False), (38, 72, False), (24, 80, False)):
             lay = tui._layout(rows, cols, look, tui.stats_of(self.model()), 5)
             self.assertEqual(lay.full, full, (rows, cols))
             scr = self.frame(look, rows=rows, cols=cols)
@@ -774,7 +775,7 @@ class Look(ModelBase):
         self.assertTrue(tui._too_small(tui.Inset(FakeScreen(5, 84))))  # four rows of panel plus the margin row
 
     def test_the_full_banner_needs_the_room_inside_the_margin(self):
-        for rows, cols, full in ((37, 68, True), (36, 68, False), (37, 67, False)):
+        for rows, cols, full in ((39, 77, True), (38, 77, False), (39, 76, False)):
             scr = self.drive([ord("q")], rows=rows, cols=cols)
             self.assertEqual(any(tui.BANNER[0] in l for l in scr.frames[-1]), full, (rows, cols))
 
