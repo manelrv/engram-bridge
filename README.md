@@ -177,7 +177,7 @@ A project you route before Engram has saved anything for it is **waiting**, not 
 - **Deletes are not propagated.** Hard-deleted observations and deleted prompts are not removed from the target. `remove` never deletes data either.
 - **Revision history is not propagated.** Only current records travel through export/import.
 - **Updates cost a full re-push.** When an import updates existing records, `remirror` re-pushes a full project chunk to the target cloud.
-- **Text parsing.** Some fields exist only in Engram's human-readable output (`Server:`, `Project enrollment:`, `N imported, M updated, K skipped`). The supported Engram range is `>=3.7,<4`, and `run`, `add` and `target add` refuse to write with any other version; unknown or ambiguous output makes the tool fail closed rather than guess. Machine-readable output has been proposed upstream (see [`docs/engram-392-comment.md`](docs/engram-392-comment.md), a draft).
+- **Text parsing.** Some fields exist only in Engram's human-readable output (`Server:`, `Project enrollment:`, `N imported, M updated, K skipped`). The supported Engram range is `>=3.7,<4`, and `run`, `add` and `target add` refuse to write with any other version; unknown or ambiguous output makes the tool fail closed rather than guess. Machine-readable output has been proposed upstream ([engram#392](https://github.com/Gentleman-Programming/engram/issues/392#issuecomment-7388152093)).
 - The target server must run Engram 3.7+ as well; `doctor` checks that it answers as Engram Cloud (`target.server_health`) and accepts your token (`target.token`).
 
 ## Compatibility
