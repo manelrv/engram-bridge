@@ -876,7 +876,7 @@ class Look(ModelBase):
         return m
 
     def test_actions_follow_the_targets_directly_and_the_main_cloud_comes_last(self):
-        lines = self.frame(self.uni(), rows=40, cols=100, model=self.main_model()).lines()
+        lines = self.frame(self.uni(), rows=60, cols=100, model=self.main_model()).lines()
         text = "\n".join(lines)
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
         a = next(i for i, l in enumerate(lines) if l.startswith("Actions"))
@@ -893,20 +893,20 @@ class Look(ModelBase):
 
     def test_main_cloud_is_dimmed_and_the_heading_is_mauve(self):
         look = tui.Look(tui.Theme(fake_curses(256)), tui.UNICODE)
-        scr = self.frame(look, rows=40, cols=100, model=self.main_model())
-        self.assertEqual(scr.attr_of("Main cloud"), look.theme.attr("section"))
+        scr = self.frame(look, rows=60, cols=100, model=self.main_model())
+        self.assertEqual(scr.attr_of("Main cloud  managed"), look.theme.attr("section"))  # not the Actions item
         for t in ("m-one", "7 local-only"):
             self.assertEqual(scr.attr_of(t), look.theme.attr("muted"), t)
 
     def test_ascii_lock_is_a_hash(self):
         look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
-        lines = self.frame(look, rows=40, cols=100, model=self.main_model()).lines()
+        lines = self.frame(look, rows=60, cols=100, model=self.main_model()).lines()
         self.assertIn("  # m-one", lines)
         self.assertTrue(all(ord(c) < 128 for l in lines for c in l))
 
     def test_short_space_lists_what_fits_then_n_more_and_keeps_the_local_only_line(self):
         many = dict(self.MAIN, enrolled=["e%02d" % i for i in range(30)], unknown=[])
-        lines = self.frame(self.uni(), rows=40, cols=100, model=self.main_model(many)).lines()
+        lines = self.frame(self.uni(), rows=60, cols=100, model=self.main_model(many)).lines()
         h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
         shown = [l for l in lines[h + 1:] if l.startswith("  \u25c7 ")]
         more = [l for l in lines if l.startswith("  \u2026and ")]
@@ -976,6 +976,34 @@ class Look(ModelBase):
         self.assertEqual(lines[h + 1:h + 8], ["  \u25c7 e%02d" % i for i in range(5)] +
                          ["  \u2026and 15 more \u2022 c: view all", "7 local-only (not in any cloud)"])
         self.assertFalse(any("e05" in l for l in lines))
+
+    def test_actions_keep_all_their_rows_and_the_main_cloud_takes_what_is_left_at_100x45(self):
+        m = self.main_model(self.enrolled(20), projects=[dict(self.PROJECTS[0], name="r%d" % i) for i in range(5)])
+        lines = self.frame(self.uni(), rows=45, cols=100, model=m).lines()
+        a = next(i for i, l in enumerate(lines) if l.startswith("Actions"))
+        self.assertNotRegex(lines[a], r"\d+/12")
+        for label, key in tui.ACTIONS:
+            self.assertTrue(any(l[2:].startswith(label) and l.endswith(key) for l in lines), label)
+        h = next(i for i, l in enumerate(lines) if l.startswith("Main cloud"))
+        self.assertLess(a, h)
+        self.assertTrue(any("\u2026and " in l and "c: view all" in l for l in lines[h:]))
+        self.assertIn("7 local-only (not in any cloud)", lines)
+        self.assertTrue(any("r4" in l for l in lines))  # every routed project still shows
+
+    def test_the_preview_shrinks_before_the_actions_menu_does(self):
+        m = self.main_model(self.enrolled(20))
+        seen = []
+        for rows in range(30, 56):
+            lines = self.frame(self.uni(), rows=rows, cols=100, model=m).lines()
+            menu = next(l for l in lines if l.startswith("Actions"))
+            names = sum(1 for l in lines if l.startswith("  \u25c7 "))
+            seen.append((rows, "/12" in menu, names))
+        for rows, scrolls, names in seen:
+            if names:  # any name listed means the whole menu is showing
+                self.assertFalse(scrolls, rows)
+        counts = [n for _, _, n in seen]
+        self.assertEqual(counts, sorted(counts))  # more room never shows fewer names
+        self.assertEqual(max(counts), 5)
 
     def test_five_or_fewer_have_no_more_line_and_six_have_one(self):
         five = self.frame(self.uni(), rows=60, cols=100, model=self.main_model(self.enrolled(5))).lines()

@@ -383,7 +383,6 @@ HELP_ITEMS = ("j/k: navigate", "tab: focus", "enter: select", "s: sync", "S: syn
 ACTIONS = (("Sync selected", "s"), ("Sync all", "S"), ("Add current dir project", "a"), ("Add typed project", "A"),
            ("Remove", "r"), ("Move", "m"), ("Add target", "t"), ("Main cloud", "c"), ("Doctor", "d"), ("Log", "l"), ("Refresh", "g"),
            ("Quit", "q"))
-MENU_FLOOR = 6  # rows the Actions menu keeps when the Main cloud list asks for room
 FULL_ROWS, FULL_COLS = 38, 73  # the banner and the stats card need this room; below it the header is one line
 BANNER_WIDTH = 74
 MARGIN_TOP, MARGIN_SIDE = 1, 2  # outer margin around the whole dashboard, as in the Engram TUI
@@ -774,7 +773,7 @@ def banner_height(look):
 
 MAIN_PREVIEW = 5  # projects the dashboard lists; the `c` panel lists them all
 MAIN_CHROME = 2  # the heading and the local-only line
-MAIN_MIN = 4  # a block with fewer rows than this is the one-line summary
+MAIN_MIN = 3  # heading, the "…and n more" line and the local-only line; fewer rows: the one-line summary
 
 
 class MainPlan(NamedTuple):
@@ -786,7 +785,8 @@ class MainPlan(NamedTuple):
 def main_plan(n, rows=None):
     """The one place that sizes the Main cloud block for `n` listed projects (enrolled + unknown). `_layout` asks for
     `.want` (no `rows`); `_draw_main` asks how the `rows` it was given are used. When the list is cut, the "…and n
-    more" line takes one of the rows."""
+    more" line takes one of the rows. The block only gets the rows the Targets and the Actions menu leave over, so
+    the preview shrinks (fewer than 5 names, then none, then the one-line summary) before they do."""
     preview = min(n, MAIN_PREVIEW)
     want = MAIN_CHROME + preview + (1 if n > MAIN_PREVIEW else 0)
     if rows is None or rows >= want:
@@ -822,9 +822,6 @@ def _layout(h, w, look, stats, count, want=0):
         a_rows = min(len(ACTIONS), room) if room >= 1 else 0
         t_rows = min(need, avail - (a_rows + 1 if a_rows else 0))
         free = whole - t_rows - (a_rows + 1 if a_rows else 0)  # the kept row plus what the lists leave over
-        if full and keep and want > free and a_rows > MENU_FLOOR:  # the menu scrolls: it lends rows to the Main cloud list
-            lend = min(want - free, a_rows - MENU_FLOOR)
-            a_rows, free = a_rows - lend, free + lend
         return Layout(full, top, t_rows, a_rows, min(want, free if full else 1) if keep else 0)
     return None
 
