@@ -10,6 +10,17 @@ from .errors import BridgeError, ConfigError, SafetyError, SecretError
 
 
 PROBE_PROJECT = "engram-bridge-doctor-probe"
+OVERRIDE_VARS = ("ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_DATA_DIR", "ENGRAM_URL")
+LOCAL_BIN_EXPORT = 'export PATH="$HOME/.local/bin:$PATH"'
+
+
+def _path_hint(binary):
+    """When `engram` sits in ~/.local/bin but that directory is not on PATH, the line that fixes it."""
+    local = os.path.expanduser("~/.local/bin")
+    on_path = os.path.realpath(local) in [os.path.realpath(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    if binary == "engram" and not on_path and os.access(os.path.join(local, binary), os.X_OK):
+        return "; engram exists in ~/.local/bin, which is not on PATH: %s" % LOCAL_BIN_EXPORT
+    return ""
 
 
 def _status(ok, message):
@@ -43,7 +54,15 @@ def run(cfg_path):
             add("engram.version", None, "fail", str(ex))
     else:
         add("engram.binary", None, "fail",
-            "engram executable %r not found (set ENGRAM_BRIDGE_ENGRAM_BIN or put engram on PATH)" % eng.bin)
+            "engram executable %r not found (set ENGRAM_BRIDGE_ENGRAM_BIN or put engram on PATH)%s"
+            % (eng.bin, _path_hint(eng.bin)))
+
+    set_vars = [n for n in OVERRIDE_VARS if n in os.environ]  # names only: the values may be secrets
+    if set_vars:
+        add("env.overrides", None, "warn", "%s set in the environment: engram-bridge ignores them, but `engram` "
+            "commands you run by hand use them for every store" % ", ".join(set_vars))
+    else:
+        add("env.overrides", None, "ok", "no ENGRAM_* override set")
 
     if cfg is None:
         add("config.valid", None, "fail", cfg_error)

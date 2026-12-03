@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from unittest import mock
@@ -25,10 +26,11 @@ class Doctor(Base):
             self.assertIn(c["status"], ("ok", "warn", "fail"))
             self.assertIsInstance(c["message"], str)
         ids = {c["id"] for c in doc["checks"]}
-        self.assertEqual(ids, {"engram.binary", "engram.version", "config.valid", "source.store",
+        self.assertEqual(ids, {"engram.binary", "engram.version", "env.overrides", "config.valid", "source.store",
                                "target.store", "target.server", "target.server_health",
                                "target.token", "target.enrollment", "schedule.installed"})
-        self.assertEqual({c["status"] for c in doc["checks"] if c["id"] != "schedule.installed"}, {"ok"})
+        self.assertEqual({c["status"] for c in doc["checks"]
+                          if c["id"] not in ("schedule.installed", "env.overrides")}, {"ok"})
         self.assertIn(by[("schedule.installed", None)]["status"], ("ok", "warn"))
         self.assertIn("engram 3.7.2 (supported >=3.7,<4)", by[("engram.version", None)]["message"])
 
@@ -44,6 +46,69 @@ class Doctor(Base):
         self.assertEqual(by[("engram.binary", None)]["status"], "fail")
         self.assertIs(doc["ok"], False)
         self.assertEqual(self.log(), [])
+
+    def test_env_overrides_warn_names_only_never_values(self):
+        rc, doc, by = self.checks()
+        c = by[("env.overrides", None)]
+        self.assertEqual((rc, c["status"]), (0, "warn"))
+        for name in ("ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_DATA_DIR", "ENGRAM_URL"):
+            self.assertIn(name, c["message"])
+        self.assertIn("engram-bridge ignores them, but `engram` commands you run by hand use them for every store",
+                      c["message"])
+        text = json.dumps(doc)
+        for value in ("https://hostile.example", "hostile-token", "/should/be/overridden", "http://127.0.0.1:7437"):
+            self.assertNotIn(value, text)
+        self.assertNotIn("ENGRAM_PORT", c["message"])  # only the four named variables count
+
+    def test_env_overrides_lists_only_the_variables_that_are_set(self):
+        for name in ("ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_URL"):
+            del os.environ[name]
+        c = self.checks()[2][("env.overrides", None)]
+        self.assertEqual(c["status"], "warn")
+        self.assertIn("ENGRAM_DATA_DIR", c["message"])
+        self.assertNotIn("ENGRAM_URL", c["message"])
+
+    def test_env_overrides_ok_when_none_set(self):
+        for name in ("ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_DATA_DIR", "ENGRAM_URL"):
+            del os.environ[name]
+        self.assertEqual(self.status("env.overrides"), "ok")
+
+    def test_env_overrides_reported_with_an_invalid_config(self):
+        with open(self.cfg, "w") as f:
+            f.write("{}")
+        self.assertEqual(self.checks()[2][("env.overrides", None)]["status"], "warn")
+
+    def test_binary_missing_hints_at_a_local_bin_that_is_off_path(self):
+        home = os.environ["HOME"]
+        os.makedirs(os.path.join(home, ".local", "bin"))
+        exe = os.path.join(home, ".local", "bin", "engram")
+        with open(exe, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(exe, 0o755)
+        os.environ.pop("ENGRAM_BRIDGE_ENGRAM_BIN")
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            rc, doc, by = self.checks()
+        c = by[("engram.binary", None)]
+        self.assertEqual((rc, c["status"]), (1, "fail"))
+        self.assertIn("~/.local/bin", c["message"])
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', c["message"])
+
+    def test_binary_missing_has_no_hint_without_an_engram_in_local_bin(self):
+        os.environ["ENGRAM_BRIDGE_ENGRAM_BIN"] = "/nonexistent/engram"
+        self.assertNotIn("export PATH", self.checks()[2][("engram.binary", None)]["message"])
+        os.environ.pop("ENGRAM_BRIDGE_ENGRAM_BIN")
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            self.assertNotIn("export PATH", self.checks()[2][("engram.binary", None)]["message"])
+
+    def test_binary_missing_has_no_hint_when_local_bin_is_on_path(self):
+        home = os.environ["HOME"]
+        bindir = os.path.join(home, ".local", "bin")
+        os.makedirs(bindir)
+        os.environ["ENGRAM_BRIDGE_ENGRAM_BIN"] = "/nonexistent/engram"
+        with open(os.path.join(bindir, "engram"), "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(os.path.join(bindir, "engram"), 0o755)
+        self.assertNotIn("export PATH", self.checks()[2][("engram.binary", None)]["message"])
 
     def test_unsupported_engram_version(self):
         for v in ("engram 3.6.0", "engram 4.0.1", "garbage"):
