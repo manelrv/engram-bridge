@@ -51,7 +51,7 @@ function env(spec = {}) {
   Object.assign(process.env, { ENGRAM_BRIDGE_BIN: bin, FAKE_SPEC: files.spec, FAKE_LOG: files.log, FAKE_STDIN: files.stdin });
   const lines = (f) => readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   return {
-    calls: () => lines(files.log).filter((c) => !["project", "list", "status", "doctor"].includes(c[0])),
+    calls: () => lines(files.log).filter((c) => !["project", "list", "status", "doctor", "source"].includes(c[0])),
     allCalls: () => lines(files.log),
     stdins: () => lines(files.stdin),
     done() {
@@ -464,5 +464,58 @@ test("panel Status includes the recorded failure reason", async () => {
     const h = harness({ select: ["Status"] });
     await h.cmd.handler("tui", h.ctx);
     assert.match(h.notes[0].m, /fixture safety refusal/);
+  } finally { e.done(); }
+});
+
+const SOURCE = { contract: 1, ok: true, store: "/s", server: "https://main.example", enrolled: ["alpha-main", "beta.main"], unknown: ["odd"], routed: 1, local_only: 3, total: 7 };
+const mainCloud = (h) => h.notes.map((n) => n.m).find((m) => /^Main cloud/.test(m) || /^main cloud/.test(m));
+
+test("tui status: Main cloud block from source --json, read-only", async () => {
+  const e = env({ source: { stdout: SOURCE } });
+  try {
+    const h = harness({ select: ["Status"] });
+    await h.cmd.handler("tui", h.ctx);
+    const m = mainCloud(h);
+    assert.match(m, /^Main cloud — managed by Engram \(engram cloud enroll\)/);
+    assert.match(m, /alpha-main/); assert.match(m, /beta\.main/);
+    assert.match(m, /\? odd/);
+    assert.match(m, /3 local-only/);
+    assert.deepEqual(e.allCalls().filter((c) => c[0] === "source"), [["source", "--json"]]);
+    assert.deepEqual(e.calls(), []);
+  } finally { e.done(); }
+});
+
+test("tui status: Main cloud failure or malformed reply is one line, never unverified text", async () => {
+  const bad = [
+    { code: 1, stdout: { contract: 1, ok: false, error: "LEAKED-TEXT" } },
+    { stdout: { ...SOURCE, ok: false, error: "LEAKED-TEXT" } },
+    { stdout: { ...SOURCE, contract: 2 } },
+    { stdout: "not json LEAKED-TEXT" },
+    { stdout: { ...SOURCE, enrolled: ["ok", "bad name\nLEAKED-TEXT"] } },
+    { stdout: { ...SOURCE, enrolled: "alpha" } },
+    { stdout: { ...SOURCE, unknown: [1] } },
+    { stdout: { ...SOURCE, local_only: "3" } },
+    { stdout: { ...SOURCE, server: 5 } },
+    { stdout: { ...SOURCE, ok: undefined } },
+  ];
+  for (const source of bad) {
+    const e = env({ source });
+    try {
+      const h = harness({ select: ["Status"] });
+      await h.cmd.handler("tui", h.ctx);
+      assert.equal(mainCloud(h), "main cloud: unavailable");
+      assert.ok(!h.notes.some((n) => n.m.includes("LEAKED-TEXT")));
+      assert.ok(h.notes.some((n) => n.m.startsWith("doctor")));
+    } finally { e.done(); }
+  }
+});
+
+test("plain /engram-route never calls source", async () => {
+  const e = env({ source: { stdout: SOURCE } });
+  try {
+    const h = harness({});
+    await h.cmd.handler("", h.ctx);
+    await h.cmd.handler("--project alpha", h.ctx);
+    assert.ok(!e.allCalls().some((c) => c[0] === "source"));
   } finally { e.done(); }
 });

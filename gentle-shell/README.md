@@ -54,7 +54,7 @@ unverified reply.
 A menu loop built on Pi's `select`/`input`/`confirm`/`custom` dialogs. Every action runs the same engine commands, with the same
 v1 validation (contract 1, `ok === true`), as the subcommands above; Esc leaves a dialog, and `Quit` (or Esc on the menu) closes the panel.
 
-- **Status**: the routed table (targets → projects → last run) and the `doctor` checks.
+- **Status**: the routed table (targets → projects → last run), the `doctor` checks, and a read-only **Main cloud — managed by Engram (engram cloud enroll)** block: the main store's enrolled projects, unknown ones marked `?`, and `n local-only`, from `engram-bridge source --json` (same v1 validation: `contract 1`, `ok === true`, valid project names, numeric counts). Any failure or malformed reply shows the single line `main cloud: unavailable`, never text from the reply. The bridge does not manage these projects; plain `/engram-route` output is unchanged.
 - **Sync a project** / **Sync all**.
 - **Add a project to a target**: pick a routed project, the current directory's project (`engram-bridge project`) or type a name (validated like the CLI), then a target.
 - **Remove a project**, **Move a project** (remove, then add; a failed remove never adds).

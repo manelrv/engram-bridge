@@ -76,6 +76,22 @@ async function showStatus(ctx, api) {
   if (!api.validDoctor(r.json)) return ctx.ui.notify(api.engineError(r, "doctor"), "error");
   const lines = api.doctorLines(r.json);
   ctx.ui.notify(`doctor\n${lines.join("\n") || "(no checks)"}`, lines.some((l) => l.startsWith("fail")) ? "warning" : "info");
+  ctx.ui.notify(await mainCloudBlock(api), "info");
+}
+
+// v1 `source --json` reply (read-only main store view); anything else is rejected whole.
+const names = (v) => Array.isArray(v) && v.every((n) => typeof n === "string" && PROJECT_RE.test(n));
+const validSource = (j) => j?.ok === true && typeof j.store === "string" && (j.server === null || typeof j.server === "string")
+  && names(j.enrolled) && names(j.unknown) && [j.routed, j.local_only, j.total].every((n) => Number.isInteger(n) && n >= 0);
+
+async function mainCloudBlock(api) {
+  const r = await runEngine(["source", "--json"], api.QUERY_TIMEOUT_MS);
+  if (r.code !== 0 || !validSource(r.json)) return "main cloud: unavailable";
+  const j = r.json;
+  return ["Main cloud — managed by Engram (engram cloud enroll)",
+    ...j.enrolled.map((n) => `  ${n}`),
+    ...j.unknown.map((n) => `  ? ${n}`),
+    `  ${j.local_only} local-only`].join("\n");
 }
 
 async function moveProject(ctx, api, targets) {
