@@ -91,6 +91,34 @@ def source_enrolled(eng, cfg, project):
         raise SafetyError("cannot determine the source cloud enrollment of %s; refusing (%s)" % (project, ex))
 
 
+SOURCE_LIST_ERROR = "cannot read the main store's project list (unsupported Engram output)"
+
+
+def source_view(eng, cfg):
+    """Read-only view of the source store: its projects and their cloud enrollment. Only `projects list` and
+    `cloud status --project P` run, on the source store, without any token."""
+    try:
+        names = eg.parse_projects(eng.run(cfg.source, ["projects", "list"]), cfgmod.PROJECT_RE.fullmatch)
+    except BridgeError:
+        raise BridgeError(SOURCE_LIST_ERROR)
+    enrolled, unknown, server = [], [], None
+    for name in names:
+        try:
+            out = eng.run(cfg.source, ["cloud", "status", "--project", name])
+            state = eg.parse_enrollment(out, name)
+            if server is None and eg.has_server(out):
+                server = eg.redact(eg.parse_server(out))
+        except BridgeError:
+            unknown.append(name)
+            continue
+        if state:
+            enrolled.append(name)
+    rest = [n for n in names if n not in enrolled and n not in unknown]
+    return {"ok": True, "store": cfg.source, "server": server, "enrolled": enrolled, "unknown": unknown,
+            "routed": sum(1 for n in names if cfg.owner(n)), "local_only": sum(1 for n in rest if not cfg.owner(n)),
+            "total": len(names)}
+
+
 def ensure_not_source_enrolled(eng, cfg, project):
     if source_enrolled(eng, cfg, project):
         raise SafetyError("%s is enrolled in the source store's cloud; refusing" % project)

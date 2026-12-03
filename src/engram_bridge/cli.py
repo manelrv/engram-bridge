@@ -93,6 +93,7 @@ def build_parser():
     c = cmd("log", "tail of the scheduled-run log (launchd log file on macOS, user journal on Linux), redacted")
     c.add_argument("--lines", type=_log_lines, default=LOG_LINES_DEFAULT, metavar="N",
                    help="number of lines (1-%d, default %d)" % (LOG_LINES_MAX, LOG_LINES_DEFAULT))
+    cmd("source", "the main (source) store's projects and cloud enrollment (read-only; managed by Engram, not by engram-bridge)")
     cmd("tui", "interactive panel: targets, projects, last runs, sync, doctor (human use; not part of the JSON contract)")
     cmd("version", "tool version and supported Engram range")
     return p
@@ -426,6 +427,19 @@ def cmd_log(args, out):
     return 0
 
 
+def cmd_source(args, out):
+    cfg = _load(args)
+    doc = bridge.source_view(bridge.make_engram(cfg), cfg)
+    lines = ["main cloud: managed by Engram (engram cloud enroll), not by engram-bridge",
+             "enrolled (%d): %s" % (len(doc["enrolled"]), ", ".join(doc["enrolled"]) or "-")]
+    if doc["unknown"]:
+        lines.append("unknown (%d): %s" % (len(doc["unknown"]), ", ".join(doc["unknown"])))
+    lines.append("%d local-only (not in any cloud), %d routed by bridge targets, %d total"
+                 % (doc["local_only"], doc["routed"], doc["total"]))
+    out.emit(doc, "\n".join(lines))
+    return 0
+
+
 def cmd_tui(args, out):
     if args.json:
         raise ConfigError("tui is interactive and does not support --json")
@@ -444,7 +458,7 @@ def cmd_version(args, out):
 COMMANDS = {"init": cmd_init, "list": cmd_list, "add": cmd_add, "remove": cmd_remove, "run": cmd_run,
             "status": cmd_status, "doctor": cmd_doctor, "version": cmd_version,
             "install-schedule": cmd_install_schedule, "uninstall-schedule": cmd_uninstall_schedule,
-            "project": cmd_project, "log": cmd_log, "tui": cmd_tui}
+            "project": cmd_project, "log": cmd_log, "source": cmd_source, "tui": cmd_tui}
 
 
 def main(argv=None):

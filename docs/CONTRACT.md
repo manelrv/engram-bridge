@@ -65,6 +65,7 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 | `engram-bridge install-schedule [--interval MINUTES]` / `uninstall-schedule` | launchd agent (macOS) or systemd user timer (Linux). |
 | `engram-bridge project [--cwd DIR]` | The Engram project name for DIR (default: current directory), as Engram itself resolves it, plus the target it routes to. |
 | `engram-bridge log [--lines N]` | Tail of the scheduled-run log: the launchd log file `~/Library/Logs/engram-bridge.log` (macOS) or the user journal of `engram-bridge.service` (Linux). `--lines` is 1-500 (default 50); anything else is a usage error (exit `2`). JSON: `{"ok": true, "lines": ["..."], "source": "<log path or journalctl command>", "contract": 1}`. A log that does not exist yet (macOS) is `ok` with `lines: []`; an unreadable log or a failing `journalctl` is exit `1`. Lines are redacted with every configured target token (best effort; a missing config or secret only means fewer values) and bearer tokens, and control characters other than tab are removed. |
+| `engram-bridge source` | Read-only view of the main (source) store's projects and cloud enrollment. These projects are managed by Engram (`engram cloud enroll`), not by engram-bridge. Runs only `engram projects list` and `engram cloud status --project P` on the source store, with the sanitized environment and no token. |
 | `engram-bridge tui` | Interactive terminal panel for humans (stdlib `curses`). Not part of the JSON contract: it prints nothing machine-readable and consumers must not call it. Without a TTY on stdin and stdout, or with `--json`, it is a usage error (exit `2`; with `--json` the usual error envelope). Its actions run the commands above (`run`, `add`, `remove`, `project`, `doctor`, `log`, `target add --token-stdin`), so the same guards and exit codes apply. |
 | `engram-bridge version` | Tool version and supported Engram range. |
 
@@ -117,6 +118,20 @@ Every JSON document has `"contract": 1`.
 aliases); `source` is Engram's candidate source (`git_root`, `unknown`, …); `target` is `null` when the project is not
 routed. When Engram cannot resolve a project (`source` = `unknown`), or `engram` fails or prints no valid JSON, the
 command exits `2`.
+
+`source`:
+```json
+{"contract": 1, "ok": true, "store": "/path/to/source", "server": "https://main.example", "enrolled": ["a"],
+ "unknown": ["c"], "routed": 1, "local_only": 2, "total": 4}
+```
+`server` is the single `Server:` line the source store reports (redacted), `null` when no status output names one.
+`enrolled` are the listed projects whose `Project enrollment:` line says enrolled; `unknown` are those whose
+enrollment could not be determined (failed call or unrecognized line); `routed` counts listed projects that a target
+lists; `local_only` counts listed projects that are neither enrolled, routed nor unknown. The project list is parsed
+fail closed: the `Projects (N):` header (an empty store prints `No projects found.`, read as zero projects), every
+line in Engram's format with a valid unique name, and exactly N lines. Otherwise the command exits `1` with
+`{"contract": 1, "ok": false, "error": "cannot read the main store's project list (unsupported Engram output)"}` and
+no partial data. Nothing is written.
 
 `doctor` ends with `schedule.installed` when the configuration is valid (with an invalid configuration it stops at `config.valid`): `ok` when the launchd agent / systemd timer exists and is
 loaded/enabled, `warn` otherwise (including unsupported platforms).

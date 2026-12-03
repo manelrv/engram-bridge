@@ -36,6 +36,10 @@ def parse_server(out):
     return found[0][1:]  # deliberately not stripped: the comparison must be exact
 
 
+def has_server(out):
+    return bool(_SERVER.search(out))
+
+
 def parse_enrollment(out, project):
     """True/False from exactly one 'Project enrollment: enrolled|not enrolled (PROJECT)' line naming `project`."""
     found = _ENROLL.findall(out)
@@ -45,6 +49,30 @@ def parse_enrollment(out, project):
     if not m or m.group(2) != project:
         raise ParseError("unrecognized 'Project enrollment:' line for %s" % project)
     return m.group(1) == "enrolled"
+
+
+_PROJECT_LINE = re.compile(r"  (\S+)  \d+ obs  \d+ session\(s\)  \d+ prompt\(s\)")
+_PROJECT_HEADER = re.compile(r"Projects \((\d+)\):")
+
+
+def parse_projects(out, valid_name):
+    """Names from `engram projects list`, fail closed: the `Projects (N):` header, every line in the exact format
+    with a valid, unique name, and N lines. An empty store prints 'No projects found.'."""
+    lines = out.rstrip().splitlines()
+    if lines == ["No projects found."]:
+        return []
+    m = _PROJECT_HEADER.fullmatch(lines[0]) if lines else None
+    if not m:
+        raise ParseError("no 'Projects (N):' header")
+    names = []
+    for line in lines[1:]:
+        lm = _PROJECT_LINE.fullmatch(line)
+        if not lm or not valid_name(lm.group(1)):
+            raise ParseError("unrecognized project line")
+        names.append(lm.group(1))
+    if len(names) != int(m.group(1)) or len(set(names)) != len(names):
+        raise ParseError("project count does not match the header")
+    return names
 
 
 def parse_import(out):
