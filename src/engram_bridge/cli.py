@@ -151,15 +151,31 @@ def _write(cfg_path, raw):
     cfgmod.save(cfg_path, raw)
 
 
+def is_engram_store(directory):
+    """True when `directory` is an initialized Engram data directory (Engram has created its engram.db)."""
+    return os.path.isfile(os.path.join(os.path.expanduser(directory), "engram.db"))
+
+
+def _not_empty(flag, value):
+    if value == "":  # an explicit empty value is a mistake, never a request for the default
+        raise ConfigError("%s must not be empty" % flag)
+
+
 def cmd_init(args, out):
+    _not_empty("--source", args.source)
     path = cfgmod.config_path(args.config)
     if os.path.exists(path):
         raise ConfigError("config already exists at %s; refusing to overwrite" % path)
+    defaulted = args.source is None
     source = _abs_store(args.source or os.environ.get("ENGRAM_DATA_DIR") or "~/.engram")
+    if not is_engram_store(source):
+        raise ConfigError("%s is not an initialized Engram store (no engram.db): run `engram` once so it creates "
+                          "it, or pass --source with the directory Engram writes to" % source)
     raw = {"version": 1, "source": {"store": source}, "targets": []}
     cfgmod.validate(raw)
     cfgmod.save(path, raw)
-    out.emit({"ok": True, "path": path, "source": source}, "created %s (source store: %s)" % (path, source))
+    out.emit({"ok": True, "path": path, "source": source},
+             "created %s%s" % (path, " (source store: %s)" % source if defaulted else ""))
     return 0
 
 
@@ -172,9 +188,10 @@ def _read_stdin_token():
 
 
 def cmd_target_add(args, out):
+    _not_empty("--store", args.store)
     cfg = _load(args)
     raw = copy.deepcopy(cfg.raw)
-    t = {"name": args.name, "store": _abs_store(args.store or "~/.engram-%s" % args.name),
+    t = {"name": args.name, "store": _abs_store("~/.engram-%s" % args.name if args.store is None else args.store),
          "server": args.server, "projects": []}
     for flag, value in (("--token-keychain", args.token_keychain), ("--token-env", args.token_env)):
         if value == "":
@@ -215,6 +232,14 @@ def cmd_target_add(args, out):
                 raise SafetyError("token source %s is already used by target %s; refusing to overwrite its secret"
                                   % (tokens.describe(new.token), other.name))
         token = _read_stdin_token()
+        try:
+            existing = tokens.resolve(new.token, eng.extra_strip)
+        except SecretError:  # no item yet (or unreadable: the store below fails closed)
+            existing = None
+        if existing is not None and existing != token:
+            raise SafetyError("token source %s already holds a different token; refusing to overwrite it. Rotate it "
+                              "yourself with `security` or `secret-tool`, then run target add without --token-stdin"
+                              % tokens.describe(new.token))
         tokens.store(new.token, token, eng.extra_strip)
     elif not args.no_configure_store:  # only the Engram status calls need a value to redact; it is never sent
         try:
@@ -454,14 +479,15 @@ def _need_tty(args, name):
 def cmd_setup(args, out):
     _need_tty(args, "setup")
     from . import setup
-    return setup.run(args.config)
+    return setup.run_detailed(args.config)[0]
 
 
 def cmd_tui(args, out):
     _need_tty(args, "tui")
     if not os.path.exists(cfgmod.config_path(args.config)):  # first run: set up before opening the dashboard
-        rc = cmd_setup(args, out)
-        if rc:
+        from . import setup
+        rc, optional_only = setup.run_detailed(args.config)
+        if rc and not optional_only:  # a failed project or schedule step leaves a usable config: open the dashboard
             return rc
     from . import tui  # curses is only needed here
     return tui.run(args.config)

@@ -31,14 +31,59 @@ class Init(Base):
 
     def test_init_config_flag_and_relative_source(self):
         p = os.path.join(self.tmp, "other", "c.json")
-        self.assertEqual(self.cli("--config", p, "init", "--source", "rel")[0], 0)
+        self.assertEqual(self.cli("--config", p, "init", "--source", os.path.relpath(self.src))[0], 0)
         with open(p) as f:
-            self.assertEqual(json.load(f)["source"]["store"], os.path.abspath("rel"))
+            self.assertEqual(json.load(f)["source"]["store"], self.src)
 
     def test_init_tilde_source_kept(self):
+        os.makedirs(os.path.join(os.environ["HOME"], ".engram"))
+        open(os.path.join(os.environ["HOME"], ".engram", "engram.db"), "w").close()
         self.cli("init", "--source", "~/.engram")
         with open(self.cfg) as f:
             self.assertEqual(json.load(f)["source"]["store"], "~/.engram")
+
+
+class InitGuards(Base):
+    """L77: explicit empty paths are usage errors; init needs an initialized Engram store; text output unchanged."""
+
+    def test_init_with_an_explicit_source_prints_only_the_created_line(self):
+        rc, out, _ = self.cli("init", "--source", self.src)
+        self.assertEqual((rc, out), (0, "created %s\n" % self.cfg))
+
+    def test_explicit_empty_source_and_store_are_usage_errors(self):
+        rc, _, err = self.cli("init", "--source=")
+        self.assertEqual(rc, 2)
+        self.assertIn("--source must not be empty", err)
+        self.assertFalse(os.path.exists(self.cfg))
+        rc, doc, _ = self.cli_json("init", "--source=")
+        self.assertEqual((rc, doc["ok"]), (2, False))
+        self.assertFalse(os.path.exists(self.cfg))
+        self.cli("init", "--source", self.src)
+        with open(self.cfg, "rb") as f:
+            before = f.read()
+        for args in (("--store=",), ("--store", "")):
+            rc, _, err = self.cli("target", "add", "alpha", "--server", self.SERVERS["tA"], "--token-env", "V", *args)
+            self.assertEqual(rc, 2)
+            self.assertIn("--store must not be empty", err)
+        rc, doc, _ = self.cli_json("target", "add", "alpha", "--server", self.SERVERS["tA"], "--store=")
+        self.assertEqual((rc, doc["ok"]), (2, False))
+        with open(self.cfg, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(self.log(), [])
+
+    def test_init_refuses_a_directory_that_is_not_an_initialized_store(self):
+        empty = os.path.join(self.tmp, "empty")
+        os.mkdir(empty)
+        for args, env in ((("--source", empty), {}), ((), {"ENGRAM_DATA_DIR": empty}),
+                          (("--source", os.path.join(self.tmp, "missing")), {})):
+            with mock.patch.dict(os.environ, env):
+                rc, out, err = self.cli("init", *args)
+            self.assertEqual((rc, out), (2, ""))
+            self.assertIn("not an initialized Engram store (no engram.db)", err)
+            self.assertFalse(os.path.exists(self.cfg))
+        rc, doc, _ = self.cli_json("init", "--source", empty)
+        self.assertEqual((rc, doc["ok"]), (2, False))
+        self.assertFalse(os.path.exists(self.cfg))
 
 
 class Defaults(Base):
@@ -58,6 +103,8 @@ class Defaults(Base):
     def test_init_without_source_or_env_uses_home_engram_and_says_so(self):
         with mock.patch.dict(os.environ):
             os.environ.pop("ENGRAM_DATA_DIR")
+            os.makedirs(os.path.join(os.environ["HOME"], ".engram"))
+            open(os.path.join(os.environ["HOME"], ".engram", "engram.db"), "w").close()
             rc, out, _ = self.cli("init")
         self.assertEqual(rc, 0)
         self.assertEqual(self.load()["source"]["store"], "~/.engram")
@@ -67,7 +114,8 @@ class Defaults(Base):
         with mock.patch.dict(os.environ, {"ENGRAM_DATA_DIR": self.src}):
             rc, doc, _ = self.cli_json("init")
             self.assertEqual((rc, doc["ok"], doc["source"]), (0, True, self.src))
-        other = os.path.join(self.tmp, "explicit")
+        other = self.stores["tA"]
+        open(os.path.join(other, "engram.db"), "w").close()
         os.remove(self.cfg)
         with mock.patch.dict(os.environ, {"ENGRAM_DATA_DIR": self.src}):
             self.assertEqual(self.cli("init", "--source", other)[0], 0)

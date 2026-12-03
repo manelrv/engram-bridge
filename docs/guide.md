@@ -83,11 +83,11 @@ engram-bridge init --source ~/.engram
 # created /home/you/.config/engram-bridge/config.json (source store: ~/.engram)
 ```
 
-`--source` is optional: it defaults to `$ENGRAM_DATA_DIR`, else `~/.engram`, and the command says which it used. `init` refuses to overwrite an existing file. The path is `--config PATH`, else `$ENGRAM_BRIDGE_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json`. Edit it with `engram-bridge` commands; hand edits are validated on every load.
+`--source` is optional: it defaults to `$ENGRAM_DATA_DIR`, else `~/.engram`, and the command says which it used. The directory must be an initialized Engram store (it holds `engram.db`; run `engram` once if it does not), otherwise `init` refuses (exit 2) and writes nothing; an explicit empty `--source=` is a usage error too. `init` refuses to overwrite an existing file. The path is `--config PATH`, else `$ENGRAM_BRIDGE_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json`. Edit it with `engram-bridge` commands; hand edits are validated on every load.
 
 ## 4. Add a target and store its token
 
-A target needs a **store directory** (the bridge creates it; `--store` defaults to `~/.engram-NAME`), the **https server URL** of its Engram cloud, and a **token** from that server. Pick **one** way to keep the token; it never goes on a command line, into the config or into a log.
+A target needs a **store directory** (the bridge creates it; `--store` defaults to `~/.engram-NAME`; an explicit empty `--store=` is a usage error), the **https server URL** of its Engram cloud, and a **token** from that server. Pick **one** way to keep the token; it never goes on a command line, into the config or into a log.
 
 **a) Let engram-bridge store it** (token piped on stdin, saved in the Keychain on macOS or with `secret-tool` on Linux, then read back to verify):
 
@@ -100,7 +100,7 @@ unset TOKEN
 #   --token-secret-tool service=engram-bridge target=personal
 ```
 
-`--token-stdin` refuses an interactive terminal (a typed token would be echoed): pipe it, or use the [terminal panel](#9-the-terminal-panel). On macOS only tokens, services and accounts made of letters, digits and `. _ ~ + / = : @ -` (not starting with `-`) are accepted this way; `secret-tool` takes any printable token.
+`--token-stdin` refuses an interactive terminal (a typed token would be echoed): pipe it, or use the [terminal panel](#9-the-terminal-panel). On macOS only tokens, services and accounts made of letters, digits and `. _ ~ + / = : @ -` (not starting with `-`) are accepted this way; `secret-tool` takes any printable token. If the Keychain / `secret-tool` item already holds a *different* token, `--token-stdin` refuses (exit 3, naming the item, nothing stored or saved) instead of overwriting it, so a second config can never silently replace another's token. Rotation is manual: update the item yourself (`security add-generic-password -U …` / `secret-tool store …`), then run `target add` without `--token-stdin`. The same token is accepted.
 
 **b) Store it yourself, then register the target:**
 

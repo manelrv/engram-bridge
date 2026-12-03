@@ -227,6 +227,23 @@ class Setup(Base):
                 self.assertEqual(bool([c for c in self.helper_calls() if c["argv"][0] == "store"]), added)
                 self.assertEqual(os.path.exists(os.path.join(self.home, ".config", "systemd")), False)
 
+    def test_ctrl_c_while_a_step_runs_gives_the_same_done_so_far_report(self):
+        with mock.patch.object(schedule, "install", side_effect=KeyboardInterrupt):
+            rc, _, err = self.go(["", "", SERVER, "", "", "n", ""])
+        self.assertEqual(rc, 1)
+        self.assertIn("aborted", err)
+        self.assertIn("Done so far: config created", err)
+        self.assertIn("target personal added", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.config()["targets"][0]["name"], "personal")
+
+    def test_ctrl_c_during_the_checks_is_reported_too(self):
+        with mock.patch.object(setup.cli, "cmd_doctor", side_effect=KeyboardInterrupt):
+            rc, _, err = self.go(self.HAPPY)
+        self.assertEqual(rc, 1)
+        self.assertIn("aborted", err)
+        self.assertIn("target personal added", err)
+
     def test_the_current_project_and_the_schedule_are_offered_and_done_on_yes(self):
         rc, out, _ = self.go(["", "", SERVER, "", "", "y", ""])
         self.assertEqual(rc, 0)
@@ -250,14 +267,14 @@ class Setup(Base):
 
 class Entry(Base):
     def test_setup_without_a_tty_is_a_usage_error_and_prompts_nothing(self):
-        with mock.patch.object(setup, "run") as run:
+        with mock.patch.object(setup, "run_detailed") as run:
             rc, _, err = self.cli("setup")
         self.assertEqual(rc, 2)
         self.assertIn("setup needs an interactive terminal", err)
         run.assert_not_called()
 
     def test_setup_with_json_is_a_usage_error_with_the_envelope(self):
-        with mock.patch("sys.stdin.isatty", return_value=True, create=True), mock.patch.object(setup, "run") as run:
+        with mock.patch("sys.stdin.isatty", return_value=True, create=True), mock.patch.object(setup, "run_detailed") as run:
             rc, out, _ = self.cli("setup", "--json")
         self.assertEqual(rc, 2)
         doc = json.loads(out)
@@ -266,28 +283,41 @@ class Entry(Base):
         run.assert_not_called()
 
     def test_setup_runs_the_wizard_on_a_terminal(self):
-        with mock.patch("engram_bridge.cli._need_tty"), mock.patch.object(setup, "run", return_value=0) as run:
+        with mock.patch("engram_bridge.cli._need_tty"), mock.patch.object(setup, "run_detailed",
+                                                                         return_value=(0, False)) as run:
             self.assertEqual(self.cli("setup")[0], 0)
         run.assert_called_once_with(None)
 
     def test_tui_without_a_config_runs_setup_first_then_the_dashboard(self):
         order = []
         with mock.patch("engram_bridge.cli._need_tty"), \
-                mock.patch.object(setup, "run", side_effect=lambda c: order.append("setup") or 0), \
+                mock.patch.object(setup, "run_detailed", side_effect=lambda c: order.append("setup") or (0, False)), \
                 mock.patch("engram_bridge.tui.run", side_effect=lambda c: order.append("tui") or 0):
             self.assertEqual(self.cli("tui")[0], 0)
         self.assertEqual(order, ["setup", "tui"])
 
     def test_tui_with_a_config_does_not_run_setup(self):
         self.write_config()
-        with mock.patch("engram_bridge.cli._need_tty"), mock.patch.object(setup, "run") as run, \
+        with mock.patch("engram_bridge.cli._need_tty"), mock.patch.object(setup, "run_detailed") as run, \
                 mock.patch("engram_bridge.tui.run", return_value=0) as tui:
             self.assertEqual(self.cli("tui")[0], 0)
         run.assert_not_called()
         tui.assert_called_once()
 
+    def test_tui_opens_the_dashboard_when_only_an_optional_step_failed(self):
+        with mock.patch("engram_bridge.cli._need_tty"), \
+                mock.patch.object(setup, "run_detailed", return_value=(1, True)), \
+                mock.patch("engram_bridge.tui.run", return_value=0) as tui:
+            self.assertEqual(self.cli("tui")[0], 0)
+        tui.assert_called_once()
+
+    def test_setup_alone_still_exits_1_when_an_optional_step_failed(self):
+        with mock.patch("engram_bridge.cli._need_tty"), \
+                mock.patch.object(setup, "run_detailed", return_value=(1, True)):
+            self.assertEqual(self.cli("setup")[0], 1)
+
     def test_tui_stops_when_setup_aborts_or_fails(self):
-        with mock.patch("engram_bridge.cli._need_tty"), mock.patch.object(setup, "run", return_value=1), \
+        with mock.patch("engram_bridge.cli._need_tty"), mock.patch.object(setup, "run_detailed", return_value=(1, False)), \
                 mock.patch("engram_bridge.tui.run") as tui:
             self.assertEqual(self.cli("tui")[0], 1)
         tui.assert_not_called()

@@ -100,6 +100,14 @@ class Doctor(Base):
         with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
             self.assertNotIn("export PATH", self.checks()[2][("engram.binary", None)]["message"])
 
+    def test_directory_named_engram_does_not_trigger_path_hint(self):
+        os.makedirs(os.path.join(os.environ["HOME"], ".local", "bin", "engram"))
+        os.environ.pop("ENGRAM_BRIDGE_ENGRAM_BIN")
+        with mock.patch.dict(os.environ, {"PATH": self.stub + "/absent"}):
+            rc, _, checks = self.checks()
+        self.assertEqual(rc, 1)
+        self.assertNotIn("export PATH", checks[("engram.binary", None)]["message"])
+
     def test_binary_missing_has_no_hint_when_local_bin_is_on_path(self):
         home = os.environ["HOME"]
         bindir = os.path.join(home, ".local", "bin")
@@ -123,6 +131,7 @@ class Doctor(Base):
         self.assertEqual(by[("config.valid", None)]["status"], "fail")
 
     def test_store_dirs(self):
+        os.remove(os.path.join(self.src, "engram.db"))
         os.rmdir(self.src)
         os.rmdir(self.stores["tA"])
         _, _, by = self.checks()

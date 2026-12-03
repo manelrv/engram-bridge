@@ -249,7 +249,8 @@ class AddTarget(ModelBase):
     def test_add_target_with_secret_tool(self):
         ok, msg = self.new(("secret_tool", ["service=engram-bridge", "target=gamma"]))
         self.assertTrue(ok, msg)
-        self.assertEqual(self.calls_of_fakes()[0]["argv"][:3], ["store", "--label=engram-bridge", "service"])
+        stores = [c for c in self.calls_of_fakes() if c["argv"][0] == "store"]
+        self.assertEqual(stores[0]["argv"][:3], ["store", "--label=engram-bridge", "service"])
 
     def test_invalid_secret_tool_attributes_never_reach_the_engine(self):
         bad = ["-x=1", "--label=a", "k", "k=", "=v", "a=b=c", "k=v\x01", "", "   "]

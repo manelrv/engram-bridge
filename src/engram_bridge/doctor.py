@@ -14,11 +14,15 @@ OVERRIDE_VARS = ("ENGRAM_CLOUD_SERVER", "ENGRAM_CLOUD_TOKEN", "ENGRAM_DATA_DIR",
 LOCAL_BIN_EXPORT = 'export PATH="$HOME/.local/bin:$PATH"'
 
 
+def _is_executable_file(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
 def _path_hint(binary):
     """When `engram` sits in ~/.local/bin but that directory is not on PATH, the line that fixes it."""
     local = os.path.expanduser("~/.local/bin")
     on_path = os.path.realpath(local) in [os.path.realpath(d) for d in os.environ.get("PATH", "").split(os.pathsep) if d]
-    if binary == "engram" and not on_path and os.access(os.path.join(local, binary), os.X_OK):
+    if binary == "engram" and not on_path and _is_executable_file(os.path.join(local, binary)):
         return "; engram exists in ~/.local/bin, which is not on PATH: %s" % LOCAL_BIN_EXPORT
     return ""
 

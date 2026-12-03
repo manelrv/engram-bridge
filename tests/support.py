@@ -75,6 +75,7 @@ class Base(unittest.TestCase):
         self.stores = {k: os.path.join(self.tmp, k) for k in self.SERVERS}
         for d in [self.src, *self.stores.values()]:
             os.mkdir(d)
+        open(os.path.join(self.src, "engram.db"), "w").close()  # an initialized Engram store
         self.cfgdir = os.path.join(self.tmp, "cfg")
         self.cfg = os.path.join(self.cfgdir, "config.json")
         env = {

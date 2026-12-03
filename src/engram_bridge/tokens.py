@@ -44,7 +44,7 @@ def same_secret(a, b):
 def _run(argv, spec, hide):
     try:
         p = subprocess.run(argv, env=scrubbed_env(hide), capture_output=True, text=True, timeout=TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as ex:
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as ex:
         raise SecretError("token source %s unavailable: %s" % (describe(spec), type(ex).__name__))
     if p.returncode != 0:
         raise SecretError("token source %s not found" % describe(spec))

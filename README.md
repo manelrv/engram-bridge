@@ -56,7 +56,8 @@ engram-bridge setup
 
 ```bash
 # 2. create the config; the source is the store your agents write to
-#    (--source defaults to $ENGRAM_DATA_DIR, else ~/.engram, and the command prints which)
+#    (--source defaults to $ENGRAM_DATA_DIR, else ~/.engram, and the command prints which;
+#     the directory must be an initialized Engram store, i.e. hold engram.db; an empty --source= is an error)
 engram-bridge init --source ~/.engram
 
 # 3. store the target's token (below), then register the target
@@ -85,6 +86,8 @@ printf '%s' "$TOKEN" | engram-bridge target add personal --store ~/.engram-perso
 # macOS only accepts tokens, services and accounts made of letters, digits and . _ ~ + / = : @ - (not starting
 # with -) this way; anything else is refused. secret-tool accepts any printable token.
 # --token-stdin refuses an interactive terminal (a typed token would be echoed): pipe it, or use `engram-bridge tui`.
+# It also refuses (exit 3) to overwrite an existing item that holds a different token; rotate by hand with
+# `security add-generic-password -U …` / `secret-tool store …`, then run target add without --token-stdin.
 
 # Any OS: environment variable (not available to scheduled runs: doctor warns about it)
 engram-bridge target add personal --store ~/.engram-personal \
@@ -100,7 +103,7 @@ engram-bridge doctor                                   # check engram, servers, 
 engram-bridge install-schedule                         # launchd (macOS) / systemd user timer (Linux), every 30 min
 ```
 
-Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--config PATH`, and every command except `tui` accepts `--json` (`tui` is for humans: with `--json`, or without a TTY, it is a usage error; `--config PATH` works). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--config PATH`, and every command except `setup` and `tui` accepts `--json` (`setup` and `tui` are for humans: with `--json`, or without a TTY, they are a usage error; `--config PATH` works). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
 ## Terminal panel
 

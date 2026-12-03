@@ -27,6 +27,11 @@ def _ns(config, **kw):
 
 def run(config=None, ask=input, secret=getpass.getpass):
     """Run the wizard; returns the exit code. `ask(prompt)` and `secret(prompt)` read a line (the second one hidden)."""
+    return run_detailed(config, ask, secret)[0]
+
+
+def run_detailed(config=None, ask=input, secret=getpass.getpass):
+    """Like `run`, returning (exit code, True when the only failures were the optional project/schedule steps)."""
     out = cli.Out(False)
     done = []
 
@@ -47,14 +52,14 @@ def run(config=None, ask=input, secret=getpass.getpass):
 
     try:
         return _steps(config, out, done, line, yes, secret)
-    except _Abort:
+    except (_Abort, KeyboardInterrupt):  # Ctrl-C or EOF at a prompt, or Ctrl-C while a step runs
         print("\naborted. %s" % ("Done so far: %s. Nothing else was changed." % "; ".join(done) if done
                                  else "Nothing was changed."), file=sys.stderr)
-        return 1
+        return 1, False
     except BridgeError as ex:
         print("error: %s" % ex, file=sys.stderr)
         print("Done so far: %s." % "; ".join(done) if done else "Nothing was changed.", file=sys.stderr)
-        return _exit_code(ex)
+        return _exit_code(ex), False
 
 
 def _steps(config, out, done, line, yes, secret):
@@ -66,27 +71,27 @@ def _steps(config, out, done, line, yes, secret):
     else:
         default = os.environ.get("ENGRAM_DATA_DIR") or "~/.engram"
         while True:
-            store = line("1. main Engram store (the one `engram` writes to)", default)
-            if os.path.isfile(os.path.join(os.path.expanduser(store), "engram.db")):
+            main_store = line("1. main Engram store (the one `engram` writes to)", default)
+            if cli.is_engram_store(main_store):
                 break
             print("   %s is not an initialized Engram store (no engram.db). Run `engram` once so it creates it, "
-                  "or enter another directory." % store)
-        cli.cmd_init(_ns(config, source=store), out)
-        done.append("config created at %s (main store %s)" % (path, store))
+                  "or enter another directory." % main_store)
+        cli.cmd_init(_ns(config, source=main_store), out)
+        done.append("config created at %s (main store %s)" % (path, main_store))
 
     name = line("2. target name", "personal")
     server = ""
     while not server:
         server = line("   server URL (https://...)")
-    store = line("   store directory for this target", "~/.engram-%s" % name)
+    target_store = line("   store directory for this target", "~/.engram-%s" % name)
     mac = schedule.platform() == "darwin"
     backend = line("3. keep the token in the %s (or `none` for a tokenless localhost server)"
                    % ("macOS Keychain" if mac else "Secret Service (secret-tool)"), "keychain" if mac else "secret-tool")
     while backend not in ("none", "keychain" if mac else "secret-tool"):
         backend = line("   answer %s or none" % ("keychain" if mac else "secret-tool"))
-    args = _ns(config, name=name, store=store, server=server, token_keychain=None, token_keychain_account=None,
+    args = _ns(config, name=name, store=target_store, server=server, token_keychain=None, token_keychain_account=None,
                token_secret_tool=None, token_env=None, token_stdin=False, no_configure_store=False)
-    token = None
+    stdin_text = None
     if backend != "none":
         if mac:
             args.token_keychain = "engram-bridge/%s" % name
@@ -94,17 +99,16 @@ def _steps(config, out, done, line, yes, secret):
             args.token_secret_tool = ["service=engram-bridge", "target=%s" % name]
         args.token_stdin = True
         try:
-            token = secret("   token (hidden): ")
+            stdin_text = secret("   token (hidden): ") + "\n"
         except (EOFError, KeyboardInterrupt):
             raise _Abort()
     real_stdin = sys.stdin
     try:
-        if token is not None:  # the existing `--token-stdin` path reads one line from a piped stdin
-            sys.stdin = io.StringIO(token + "\n")
+        if stdin_text is not None:  # the existing `--token-stdin` path reads one line from a piped stdin
+            sys.stdin = io.StringIO(stdin_text)
         cli.cmd_target_add(args, out)
     finally:
         sys.stdin = real_stdin
-        token = None
     done.append("target %s added (token stored in %s)" % (name, "the Keychain" if args.token_keychain
                                                           else "secret-tool" if args.token_secret_tool else "none"))
 
@@ -125,7 +129,7 @@ def _steps(config, out, done, line, yes, secret):
     print("\n6. summary:\n  - %s" % "\n  - ".join(done))
     print("next: `engram-bridge tui` for the dashboard, `/engram-route` in Gentle Shell, "
           "`engram-bridge add PROJECT --target %s` to route more projects." % name)
-    return 1 if failed else 0
+    return (1, True) if failed else (0, False)
 
 
 def _add_current_project(config, target, done):

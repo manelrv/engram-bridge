@@ -127,6 +127,37 @@ class TokenStdin(Base):
         self.assertEqual(json.loads(out), {"contract": 1, "ok": False, "error": "token store keychain:svc/alpha failed (exit 7)"})
         self.assert_nothing_saved()
 
+    def test_an_existing_item_with_a_different_value_is_refused_and_left_alone(self):
+        for flags, key in ((("--token-keychain", "svc/alpha"), "svc/alpha|tester"),
+                           (("--token-secret-tool", "service=engram", "target=alpha"), "service|engram|target|alpha")):
+            with self.subTest(flags=flags):
+                with open(os.path.join(self.fake, "store.json"), "w") as f:
+                    json.dump({key: "the-old-token"}, f)
+                before = self.load()
+                rc, out, err = self.add(TOKEN + "\n", *flags, "--token-stdin")
+                self.assertEqual((rc, out), (3, ""))
+                self.assertIn("error: token source", err)
+                self.assertIn("already holds a different token", err)
+                self.assertIn(flags[1] if flags[0] == "--token-keychain" else "secret-tool:service=engram", err)
+                self.assertNotIn(TOKEN, err + out)
+                self.assertNotIn("the-old-token", err + out)
+                self.assertEqual(self.load(), before)
+                self.assertEqual(self.stored(), {key: "the-old-token"})
+                self.assertEqual(self.store_calls(), [])
+                self.assertEqual([c for c in self.log() if c["argv"][0] == "cloud"], [])
+
+    def test_an_existing_item_with_the_same_value_proceeds_and_an_absent_one_is_stored(self):
+        with open(os.path.join(self.fake, "store.json"), "w") as f:
+            json.dump({"svc/alpha|tester": TOKEN}, f)
+        rc, _, err = self.add(TOKEN + "\n", "--token-keychain", "svc/alpha", "--token-stdin")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(self.stored(), {"svc/alpha|tester": TOKEN})
+        self.assertEqual([t["name"] for t in self.load()["targets"]], ["alpha"])
+        rc, _, err = self.add(TOKEN + "\n", "--token-secret-tool", "service=engram", "target=beta",
+                              "--token-stdin", name="beta", kind="tB")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(self.stored()["service|engram|target|beta"], TOKEN)
+
     def assert_nothing_saved(self):
         self.assertEqual(self.load()["targets"], [])
         self.assertEqual(self.stored(), {})
@@ -171,8 +202,8 @@ class TokenStdin(Base):
     def test_update_semantics_replaces_an_existing_item(self):
         self.assertEqual(self.add("old-token-1\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
         self.assertEqual(self.cli("target", "remove", "alpha")[0], 0)
-        self.assertEqual(self.add("new-token-2\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
-        self.assertEqual(self.stored(), {"svc/alpha|tester": "new-token-2"})
+        self.assertEqual(self.add("old-token-1\n", "--token-keychain", "svc/alpha", "--token-stdin")[0], 0)
+        self.assertEqual(self.stored(), {"svc/alpha|tester": "old-token-1"})
         for c in self.store_calls():
             self.assertIn(" -U ", c["stdin"])
 
