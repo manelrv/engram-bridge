@@ -184,7 +184,7 @@ A project you route before Engram has saved anything for it is **waiting**, not 
 
 | Component | Supported |
 |---|---|
-| OS | macOS (launchd, Keychain), Linux (systemd user timer, `secret-tool`) |
+| OS | macOS (launchd, Keychain), Linux (systemd user timer, `secret-tool`). Windows is not supported natively (it needs `curses`, launchd/systemd and the Keychain / Secret Service); use WSL (Ubuntu), where the Linux path works, see the [guide](docs/guide.md#troubleshooting). |
 | Python | 3.11, 3.12, 3.13 (standard library only) |
 | Engram CLI and server | 3.x from 3.7 (`>=3.7,<4`), no prereleases |
 | Gentle Shell package | Node >= 22 for its tests only |

@@ -2,6 +2,18 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/). The JSON/CLI contract has its own version (`contract`), see [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
+## Unreleased
+
+### Added
+
+- JSON error envelope: a missing config file adds a stable `"code": "config_not_found"` (additive, contract 1; text output unchanged). The Gentle Shell `/engram-route setup` detects a missing config by that code and keeps the old `config not found` text prefix as a fallback for older engines.
+- Docs: Windows is not supported natively; use WSL (Ubuntu). README compatibility table and guide troubleshooting.
+
+### Changed
+
+- CI actions moved to their node24 releases (`actions/checkout` v7.0.1, `actions/setup-python` v7.1.0, `actions/setup-node` v7.2.0), still SHA-pinned.
+- `doctor` reuses the engine's `engram` not-found message for `engram.binary` (same text).
+
 ## 0.1.0 (2026-12-03)
 
 ### Added
