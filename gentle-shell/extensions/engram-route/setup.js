@@ -20,11 +20,12 @@ export async function runSetup(ctx, api) {
     return raw === undefined || raw === null ? null : String(raw).trim() || def;
   };
 
-  // A config exists unless the engine says exactly that it is missing (exit 2, contract 1, "config not found").
-  // Coupled to the engine's `list` error text ("config not found at …", docs/CONTRACT.md); keep this narrow:
-  // any other failure is reported, never treated as "no config".
+  // A config exists unless the engine says exactly that it is missing (exit 2, contract 1, code "config_not_found").
+  // Engines older than this field send no `code`: for those only, fall back to the old error text prefix
+  // ("config not found at …"). Keep this narrow: any other failure is reported, never treated as "no config".
   const probe = await runEngine(["list", "--json"], api.QUERY_TIMEOUT_MS);
-  const missingConfig = probe.code === 2 && !probe.unsupportedContract && typeof probe.json?.error === "string" && probe.json.error.startsWith("config not found");
+  const missingConfig = probe.code === 2 && !probe.unsupportedContract && (probe.json?.code === "config_not_found"
+    || (probe.json?.code === undefined && typeof probe.json?.error === "string" && probe.json.error.startsWith("config not found")));
   if (probe.code === 0 && api.queryOk(probe.json)) {
     say("An engram-bridge config already exists, so setup has nothing to initialise.");
     const more = await ctx.ui.confirm("Add target", "Add another target now?");

@@ -529,7 +529,10 @@ def main(argv=None):
     except BridgeError as ex:
         code = 3 if isinstance(ex, SafetyError) else 2 if isinstance(ex, ConfigError) else 1
         if args.json:
-            print(json.dumps({"contract": CONTRACT, "ok": False, "error": str(ex)}))
+            doc = {"contract": CONTRACT, "ok": False, "error": str(ex)}
+            if getattr(ex, "code", None):
+                doc["code"] = ex.code
+            print(json.dumps(doc))
         else:
             print("error: %s" % ex, file=sys.stderr)
         return code

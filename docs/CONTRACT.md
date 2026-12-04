@@ -86,6 +86,9 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 - `doctor` exits `1` when any check is `fail`, `2` when the configuration itself is invalid, otherwise `0`.
 - Under `--json`, every error still prints one JSON document on stdout: `{"contract": 1, "ok": false, "error": "…"}`,
   including usage errors (exit `2`, nothing on stderr). Without `--json`, usage errors keep argparse's text on stderr.
+- A config file that does not exist (any command that loads the config) adds a stable `"code": "config_not_found"` to
+  that envelope (additive, contract 1; other errors carry no `code`). Consumers should match the code, not the message.
+  Text output is unchanged (`error: config not found at PATH; run \`engram-bridge init --source DIR\``).
 
 ### JSON shapes
 

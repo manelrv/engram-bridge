@@ -58,8 +58,7 @@ def run(cfg_path):
             add("engram.version", None, "fail", str(ex))
     else:
         add("engram.binary", None, "fail",
-            "engram executable %r not found (set ENGRAM_BRIDGE_ENGRAM_BIN or put engram on PATH)%s"
-            % (eng.bin, _path_hint(eng.bin)))
+            "%s%s" % (eg.NOT_FOUND % eng.bin, _path_hint(eng.bin)))
 
     set_vars = [n for n in OVERRIDE_VARS if n in os.environ]  # names only: the values may be secrets
     if set_vars:

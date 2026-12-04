@@ -17,6 +17,12 @@ class ConfigError(BridgeError):
     """Invalid usage or configuration (exit code 2)."""
 
 
+class ConfigNotFound(ConfigError):
+    """The config file does not exist; JSON consumers get the stable `code` below."""
+
+    code = "config_not_found"
+
+
 class SafetyError(BridgeError):
     """A guard refused to continue; nothing was pushed (exit code 3)."""
 

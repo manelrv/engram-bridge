@@ -458,6 +458,27 @@ class Misc(Base):
         self.assertEqual((doc["contract"], doc["ok"]), (1, False))
         self.assertIn("init", doc["error"])
 
+    def test_missing_config_has_a_stable_code_on_every_command(self):
+        for argv in (["list"], ["status"], ["run"], ["add", "alpha", "--target", "t"], ["remove", "alpha"],
+                     ["target", "remove", "alpha"], ["target", "add", "alpha", "--server", "https://x.example.com"]):
+            with self.subTest(argv=argv):
+                rc, doc, err = self.cli_json(*argv)
+                self.assertEqual(rc, 2)
+                self.assertEqual(err, "")
+                self.assertEqual(doc["code"], "config_not_found")
+                self.assertEqual((doc["contract"], doc["ok"]), (1, False))
+                self.assertTrue(doc["error"].startswith("config not found at "))
+        rc, out, err = self.cli("list")
+        self.assertEqual((rc, out), (2, ""))
+        self.assertTrue(err.startswith("error: config not found at "))
+        self.assertNotIn("config_not_found", err)
+
+    def test_other_errors_have_no_code(self):
+        self.write_config()
+        rc, doc, _ = self.cli_json("add", "bad name!")
+        self.assertEqual(rc, 2)
+        self.assertNotIn("code", doc)
+
     def test_config_flag_overrides_env_and_flag_position(self):
         self.write_config()
         os.environ["ENGRAM_BRIDGE_CONFIG"] = "/nonexistent/c.json"

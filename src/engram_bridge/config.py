@@ -5,7 +5,7 @@ import re
 import tempfile
 from dataclasses import dataclass, field
 
-from .errors import ConfigError, SafetyError
+from .errors import ConfigError, ConfigNotFound, SafetyError
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -160,7 +160,7 @@ def load(path):
         with open(path) as f:
             raw = json.load(f)
     except FileNotFoundError:
-        raise ConfigError("config not found at %s; run `engram-bridge init --source DIR`" % path)
+        raise ConfigNotFound("config not found at %s; run `engram-bridge init --source DIR`" % path)
     except (OSError, ValueError) as ex:
         raise ConfigError("cannot read config %s: %s" % (path, ex))
     cfg = validate(raw)

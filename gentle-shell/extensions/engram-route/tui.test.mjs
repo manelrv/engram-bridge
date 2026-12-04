@@ -521,7 +521,7 @@ test("plain /engram-route never calls source", async () => {
 });
 
 // ---- /engram-route setup (S13.4) ----
-const NOCONFIG = { code: 2, stdout: { contract: 1, ok: false, error: "config not found at /x/config.json; run `engram-bridge init --source DIR`" } };
+const NOCONFIG = { code: 2, stdout: { contract: 1, ok: false, code: "config_not_found", error: "config not found at /x/config.json; run `engram-bridge init --source DIR`" } };
 const withPlatform = async (platform, fn) => {
   const orig = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: platform });
@@ -722,8 +722,26 @@ test("setup: init failure stops before target add; target add failure never show
   assert.ok(!c.notes.some((n) => /ready|added/i.test(n.m) && n.l === "info"));
 });
 
+test("setup: a missing config is detected by its code, or by the old text prefix of older engines", async () => {
+  for (const list of [
+    { code: 2, stdout: { contract: 1, ok: false, code: "config_not_found", error: "reworded message" } },
+    { code: 2, stdout: { contract: 1, ok: false, error: "config not found at /x/config.json; run `engram-bridge init --source DIR`" } },
+  ]) {
+    const e = setupEnv({ list });
+    try {
+      await withPlatform("darwin", async () => {
+        const h = harness({ select: ["macOS Keychain"], input: ["", "https://lab.example.com", ""], custom: [[...typed(TOKEN), "\r"]], confirm: [true, true, true] });
+        await h.cmd.handler("setup", h.ctx);
+      });
+      assert.deepEqual(setupCalls(e).map((c) => c[0]).slice(0, 3), ["list", "init", "target"]);
+    } finally { e.done(); }
+  }
+});
+
 test("setup: other list failures are reported, not treated as a missing config", async () => {
-  for (const list of [{ code: 2, stdout: { contract: 1, ok: false, error: "config invalid" } }, { code: 1, stdout: "" }, { code: 2, stdout: { contract: 2, ok: false, error: "config not found at /x" } }]) {
+  for (const list of [{ code: 2, stdout: { contract: 1, ok: false, error: "config invalid" } }, { code: 1, stdout: "" }, { code: 2, stdout: { contract: 2, ok: false, error: "config not found at /x" } },
+    { code: 2, stdout: { contract: 2, ok: false, code: "config_not_found", error: "x" } }, { code: 1, stdout: { contract: 1, ok: false, code: "config_not_found", error: "x" } },
+    { code: 2, stdout: { contract: 1, ok: false, code: "config_invalid", error: "config not found at /x" } }]) {
     const e = setupEnv({ list });
     try {
       const h = harness({});

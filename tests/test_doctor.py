@@ -44,6 +44,8 @@ class Doctor(Base):
         rc, doc, by = self.checks()
         self.assertEqual(rc, 1)
         self.assertEqual(by[("engram.binary", None)]["status"], "fail")
+        self.assertTrue(by[("engram.binary", None)]["message"].startswith(
+            "engram executable '/nonexistent/engram' not found (set ENGRAM_BRIDGE_ENGRAM_BIN or put engram on PATH)"))
         self.assertIs(doc["ok"], False)
         self.assertEqual(self.log(), [])
 
