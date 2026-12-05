@@ -20,7 +20,7 @@ State (last results, pending remirrors): `state.json` next to the config file. M
 ```json
 {
   "version": 1,
-  "source": { "store": "~/.engram" },
+  "source": { "store": "~/.engram", "keep_local": ["scratch-notes"] },
   "targets": [
     {
       "name": "personal",
@@ -32,6 +32,8 @@ State (last results, pending remirrors): `state.json` next to the config file. M
   ]
 }
 ```
+
+- `source.keep_local` (optional, absent = empty): project names that stay in the main store on purpose; the "in no cloud" warning skips them. Parsed fail closed (exit `2`): each name must match the project-name pattern below, no duplicates, and a name must not also be in any target's `projects` (a kept-local project is not routed).
 
 - `name`: `^[a-z0-9][a-z0-9_-]{0,31}$`.
 - `store`: absolute path or `~`-prefixed. The source and targets must have distinct canonical paths (`realpath`)
@@ -56,18 +58,19 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 | `engram-bridge init [--source DIR]` | Create the config file (refuses to overwrite). `--source` defaults to `$ENGRAM_DATA_DIR`, else `~/.engram`, only when the option is omitted: an explicit empty `--source=` is a usage error (exit `2`). The directory must be an initialized Engram store (it holds `engram.db`), otherwise exit `2` and nothing is written. The text output names the store only when it was defaulted (`created PATH (source store: DIR)`; with `--source DIR` it is `created PATH`) and the JSON has `"source": "<store>"` (additive, contract 1). |
 | `engram-bridge target add NAME [--store DIR] --server URL [--token-keychain SERVICE [--token-keychain-account ACCOUNT] \| --token-secret-tool K=V... \| --token-env VAR] [--token-stdin] [--no-configure-store]` | Add a target. `--store` defaults to `~/.engram-NAME` only when omitted; an explicit empty `--store=` is a usage error (exit `2`, nothing written). Unless `--no-configure-store`, first runs `engram cloud config --server URL` against the target store (sanitized environment, no token) and requires its `cloud status` to report exactly one `Server:` line equal to URL; otherwise nothing is saved (exit `3`). `--token-keychain-account` sets the keychain `account` (default `$USER`); it requires `--token-keychain` (exit `2`). `--token-stdin` reads the token from stdin (exactly one line: up to the first line break, which is dropped; it does not wait for EOF and nothing after that line is used), stores it in the Keychain item (`security -i` fed on stdin with `add-generic-password -U`) or the `secret-tool` item (`secret-tool store --label=engram-bridge K V...`, token on stdin) that the other flag names, reads it back to verify, then continues as above. It requires `--token-keychain` or `--token-secret-tool`, cannot be combined with `--token-env`, and refuses an interactive terminal on stdin (the token would be echoed: pipe it; usage error, exit `2`, nothing stored). `--token-secret-tool` with a repeated key (`service=a service=b`) is a usage error (exit `2`, before any helper runs). An empty token, one with a control character, one that `security -i` cannot take unquoted (anything outside letters, digits and `. _ ~ + / = : @ -`, or starting with `-`; also applied to the service and account), a helper failure or a failed read-back is refused with exit `3` and the target is not saved; the message never contains the token or helper output. The target is validated before the secret store is touched, and `--token-stdin` is refused with exit `3` (nothing stored or saved, message names the other target, never the token) when another configured target already references the same Keychain service and account (account default `$USER`) or the same `secret-tool` attribute set, and with exit `3` (nothing stored or saved, message names the item as `keychain:SERVICE` / `secret-tool:K=V,...`, never a token) when that item already exists with a different value (the same value proceeds); the existing item must be provably absent (`security` exit 44, `secret-tool lookup` exit 1 with no output) or readable: a timeout, dismissed prompt, locked store, other exit code or undecodable output is refused the same way (exit `3`, nothing stored or saved). Rotation is manual: update the item with `security` / `secret-tool`, then run `target add` without `--token-stdin`. A later failure (for example the server check) leaves the stored secret in place. The token never appears in argv, stdout, stderr, config or state. |
 | `engram-bridge target remove NAME` | Remove a target from the config (never deletes data). |
-| `engram-bridge list` | Projects per target. |
+| `engram-bridge list` | Projects per target, and the projects kept local on purpose (text: a last line `kept local: a, b`, or `kept local: -`). |
+| `engram-bridge keep-local PROJECT... [--remove]` | Add one or more names to `source.keep_local` (names are validated first; a name already kept is a no-op; a name listed in a target is refused with exit `3`, `PROJECT is routed to target NAME; remove it there first`; nothing is written when any name is refused). With `--remove` it removes them; a name that is not kept is a usage/config error (exit `2`, `PROJECT is not kept local`, nothing written). No `engram` call and no token. Text: `kept local: a, b` / `no longer kept local: a, b`; JSON `{"ok": true, "contract": 1}`. `add` of a kept project removes it from `keep_local` in the same config write. |
 | `engram-bridge add PROJECT --target NAME` | Enroll PROJECT in the target store and add it to the target's list. Refused if the source store's cloud has it enrolled, if it already belongs to another target, or if the target's server check fails. After a successful add it reads the main store's project list (the same fail-closed parser as `source`); when the list was read and does not contain PROJECT it adds the note `PROJECT has no memories in the main store yet; engram-bridge will copy it once it has some` (text: a second line; JSON: the optional `warning` string). When the list cannot be read there is no note, and the add never fails because of it. |
 | `engram-bridge remove PROJECT` | Remove PROJECT from its target's list (never deletes data). |
 | `engram-bridge run [--target NAME] [--project P] [--dry-run]` | Bridge the listed projects. Explicitly empty selectors exit `2` before invoking Engram. |
-| `engram-bridge status` | Last result per project (`waiting: no memories yet at TIME` for a waiting project). |
+| `engram-bridge status` | Last result per project (`waiting: no memories yet at TIME` for a waiting project). It also reads the `source` view (read-only, no token); when that succeeds and `unrouted` is not empty, text output ends with the warning `! N project(s) in no cloud: NAMES` (at most 10 names, then `, …`), `  route:      engram-bridge add FIRST --target TARGET` (the first target, `<target>` without targets) and `  keep local: engram-bridge keep-local FIRST`. A failure reading the main store never changes `status`'s output or exit code. |
 | `engram-bridge doctor` | Environment checks (engram binary/version, stores, servers, tokens, schedule). |
 | `engram-bridge install-schedule [--interval MINUTES]` / `uninstall-schedule` | launchd agent (macOS) or systemd user timer (Linux). |
 | `engram-bridge project [--cwd DIR]` | The Engram project name for DIR (default: current directory), as Engram itself resolves it, plus the target it routes to. |
 | `engram-bridge log [--lines N]` | Tail of the scheduled-run log: the launchd log file `~/Library/Logs/engram-bridge.log` (macOS) or the user journal of `engram-bridge.service` (Linux). `--lines` is 1-500 (default 50); anything else is a usage error (exit `2`). JSON: `{"ok": true, "lines": ["..."], "source": "<log path or journalctl command>", "contract": 1}`. A log that does not exist yet (macOS) is `ok` with `lines: []`; an unreadable log or a failing `journalctl` is exit `1`. Lines are redacted with every configured target token (best effort; a missing config or secret only means fewer values) and bearer tokens, and control characters other than tab are removed. |
 | `engram-bridge source` | Read-only view of the main (source) store's projects and cloud enrollment. These projects are managed by Engram (`engram cloud enroll`), not by engram-bridge. Runs only `engram projects list` and `engram cloud status --project P` on the source store, with the sanitized environment and no token. |
 | `engram-bridge setup` | Guided first run for humans (plain line prompts, defaults in brackets): main store (`$ENGRAM_DATA_DIR` or `~/.engram`, must hold `engram.db`; skipped when a config exists), target name/server/store, token (hidden prompt, stored through the `--token-stdin` path with all its guards), `doctor`, optional current-directory project and schedule. Not part of the JSON contract: consumers must not call it. Without a TTY on stdin and stdout, or with `--json`, it is a usage error (exit `2`; with `--json` the usual error envelope). Ctrl-C or EOF at a prompt exits `1` after saying which steps were already completed; a refused step exits with the code of the command it ran (`2`, `3`, `1`); Ctrl-C while a step runs gives the same report; a failed optional step (project, schedule) exits `1` after the rest is done. |
-| `engram-bridge tui` | Interactive terminal panel for humans (stdlib `curses`). Not part of the JSON contract: it prints nothing machine-readable and consumers must not call it. Without a TTY on stdin and stdout, or with `--json`, it is a usage error (exit `2`; with `--json` the usual error envelope). With no config file it runs `setup` first and opens the panel when that succeeds or when only an optional step (project, schedule) failed. Under the targets it shows a read-only, dimmed `Main cloud` section (the main store's projects enrolled in Engram's own cloud, a `◇` marker, `#` in ASCII; `?` when enrollment is unknown; `n local-only`), read with `source` at startup and on refresh, never selectable. Its actions run the commands above (`run`, `add`, `remove`, `project`, `doctor`, `log`, `target add --token-stdin`), so the same guards and exit codes apply. |
+| `engram-bridge tui` | Interactive terminal panel for humans (stdlib `curses`). Not part of the JSON contract: it prints nothing machine-readable and consumers must not call it. Without a TTY on stdin and stdout, or with `--json`, it is a usage error (exit `2`; with `--json` the usual error envelope). With no config file it runs `setup` first and opens the panel when that succeeds or when only an optional step (project, schedule) failed. Under the targets it shows a read-only, dimmed `Main cloud` section (the main store's projects enrolled in Engram's own cloud, a `◇` marker, `#` in ASCII; `?` when enrollment is unknown; `n local-only`), read with `source` at startup and on refresh, never selectable. When `unrouted` is not empty, one yellow warning line closes that section: `! N in no cloud: NAMES • keep local: engram-bridge keep-local FIRST` (names cut to the width). Its actions run the commands above (`run`, `add`, `remove`, `project`, `doctor`, `log`, `target add --token-stdin`), so the same guards and exit codes apply. |
 | `engram-bridge version` | Tool version and supported Engram range. |
 
 ### Exit codes
@@ -96,7 +99,8 @@ Every JSON document has `"contract": 1`.
 
 `list`:
 ```json
-{"contract": 1, "targets": [{"name": "personal", "server": "https://…", "projects": ["a", "b"]}]}
+{"contract": 1, "targets": [{"name": "personal", "server": "https://…", "projects": ["a", "b"]}],
+ "keep_local": ["scratch-notes"]}
 ```
 
 `status`:
@@ -105,6 +109,8 @@ Every JSON document has `"contract": 1`.
   {"name": "a", "last_run": {"time": "2026-12-02T10:29:10+01:00", "ok": true, "imported": 0, "updated": 1,
    "skipped": 11, "pending_remirror": false, "error": null}}]}]}
 ```
+`status` adds the optional `"unrouted": ["x", "y"]` (the `source` field of the same name) only when the main store's view could be read; it is absent otherwise (older engines never have it).
+
 `last_run` is `null` when the project never ran. It has the optional boolean `waiting`, present (and `true`) only when the last run found the project without memories in the main store (see `run`).
 
 `run`:
@@ -135,12 +141,12 @@ command exits `2`.
 `source`:
 ```json
 {"contract": 1, "ok": true, "store": "/path/to/source", "server": "https://main.example", "enrolled": ["a"],
- "unknown": ["c"], "routed": 1, "local_only": 2, "total": 4}
+ "unknown": ["c"], "routed": 1, "local_only": 2, "total": 4, "unrouted": ["d"]}
 ```
 `server` is the single `Server:` line the source store reports (redacted), `null` when no status output names one.
 `enrolled` are the listed projects whose `Project enrollment:` line says enrolled; `unknown` are those whose
 enrollment could not be determined (failed call or unrecognized line); `routed` counts listed projects that a target
-lists; `local_only` counts listed projects that are neither enrolled, routed nor unknown. The project list is parsed
+lists; `local_only` counts listed projects that are neither enrolled, routed nor unknown (kept-local projects included); `unrouted` names, in Engram's order, the listed projects that are neither enrolled, unknown, routed nor in `source.keep_local`. The project list is parsed
 fail closed: the `Projects (N):` header (an empty store prints `No projects found.`, read as zero projects), every
 line in Engram's format with a valid unique name, and exactly N lines. Otherwise the command exits `1` with
 `{"contract": 1, "ok": false, "error": "cannot read the main store's project list (unsupported Engram output)"}` and

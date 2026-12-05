@@ -161,6 +161,18 @@ If the project has no memories in the main store yet, `add` still succeeds and s
 
 `add` stops with exit 3 if the main store's cloud already has the project enrolled, if another target lists it, or if the target's server check fails. Project names are letters, digits, `.`, `_`, `-` (not starting with a symbol). The bridge never lists projects for you to pick: you route the current directory's project or type a name.
 
+### Projects in no cloud
+
+A project in the main store that is not enrolled in Engram's own cloud, not routed to a target and not declared local on purpose is easy to forget. `engram-bridge status` (text and `--json`), the dashboard and the Gentle Shell session start name them:
+
+```
+! 2 projects in no cloud: foo, bar
+  route:      engram-bridge add foo --target personal
+  keep local: engram-bridge keep-local foo
+```
+
+Route a project with `add`, or declare that it stays local with `keep-local` (several names at once; `keep-local --remove NAME` undoes it; `list` shows the kept ones). A kept project is listed in the config as `source.keep_local`, can't also be routed (`add` of a kept project takes it off the list), and `keep-local` never calls `engram`. The warning appears only when the main store could be read; `status` is otherwise unchanged. `source --json` has the same list as `unrouted`.
+
 Several targets (client A / client B):
 
 ```bash
@@ -206,7 +218,7 @@ launchd agent (macOS) or systemd user timer (Linux). Unit files hold no tokens; 
 
 | Command | Shows |
 |---|---|
-| `engram-bridge status` | Last result per project: `personal/notes: ok at 2026-12-03T09:30:12+01:00`, `client-a/billing-api: FAILED (context deadline exceeded) at …`, `[remirror pending]`, `never run`. |
+| `engram-bridge status` | Last result per project: `personal/notes: ok at 2026-12-03T09:30:12+01:00`, `client-a/billing-api: FAILED (context deadline exceeded) at …`, `[remirror pending]`, `never run`; then, when there are any, the warning for [projects in no cloud](#projects-in-no-cloud). |
 | `engram-bridge doctor` | Environment checks, one per line as `[ok\|warn\|fail] check-id (target): message`: engram binary and version, `ENGRAM_*` environment overrides (a warning that names them), config, stores, server, `/health`, token, enrollment, schedule. |
 | `engram-bridge log [--lines N]` | Redacted tail of the scheduled-run log (macOS: `~/Library/Logs/engram-bridge.log`; Linux: the user journal), 50 lines by default, 1-500. |
 | `engram-bridge source` | Read-only list of the **main** store's projects: which are enrolled in Engram's own cloud, which are unknown, and only a count of how many are routed by the bridge and how many are local-only. Managed by Engram (`engram cloud enroll`), not by engram-bridge. |
@@ -219,7 +231,7 @@ Every command except `tui` takes `--json` for scripts (see [`CONTRACT.md`](CONTR
 
 ![The engram-bridge dashboard on a 100x52 terminal: banner with BRIDGE DEGRADED, SYNC: 1 FAILED and 1 PENDING, a stats card, the personal target with three projects marked ok and one with a remirror pending, the client-a target with billing-api failed with a timeout cause, the Actions menu with its letter keys, and a Main cloud preview of five projects.](images/dashboard-full.png)
 
-From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in red when a project's last run failed or the config cannot be read, in which case it says `SYNC: ERROR`), a stats card, the **Targets** with each project's last run (`✓ ok`, `✗ failed` with its cause, `! remirror pending`, `never run`), the **Actions** menu and the read-only **Main cloud** section. The numbers come from the last runs, not from `doctor`. The Main cloud section is read from the main store at startup and on `g` (read only: one `engram projects list` plus one `cloud status --project` call per project, as `engram-bridge source` does). Nothing is synced until you ask.
+From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in red when a project's last run failed or the config cannot be read, in which case it says `SYNC: ERROR`), a stats card, the **Targets** with each project's last run (`✓ ok`, `✗ failed` with its cause, `! remirror pending`, `never run`), the **Actions** menu and the read-only **Main cloud** section. The numbers come from the last runs, not from `doctor`. When projects are in no cloud, a yellow `! n in no cloud: … • keep local: engram-bridge keep-local NAME` line closes the section (on small terminals it sits under the one-line summary). The Main cloud section is read from the main store at startup and on `g` (read only: one `engram projects list` plus one `cloud status --project` call per project, as `engram-bridge source` does). Nothing is synced until you ask.
 
 | Key | Action |
 |---|---|

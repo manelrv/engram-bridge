@@ -70,7 +70,10 @@ def build_parser():
                         allow_abbrev=False)
     tr.add_argument("name")
 
-    cmd("list", "projects per target")
+    cmd("list", "projects per target, and the projects kept local on purpose")
+    c = cmd("keep-local", "declare projects that stay in the main store only (no warning for them); no Engram call")
+    c.add_argument("project", nargs="+")
+    c.add_argument("--remove", action="store_true", help="stop keeping these projects local")
     c = cmd("add", "enroll a project in a target store and add it to the target's list")
     c.add_argument("project")
     c.add_argument("--target", required=True, metavar="NAME")
@@ -80,7 +83,7 @@ def build_parser():
     c.add_argument("--target", metavar="NAME", action="append", default=[])
     c.add_argument("--project", metavar="P", action="append", default=[])
     c.add_argument("--dry-run", action="store_true")
-    cmd("status", "last result per project")
+    cmd("status", "last result per project, and the main-store projects that are in no cloud")
     cmd("doctor", "environment checks")
     c = cmd("install-schedule", "install the launchd agent (macOS) or systemd user timer (Linux)")
     c.add_argument("--interval", type=_interval, default=schedule.DEFAULT_INTERVAL, metavar="MINUTES",
@@ -271,8 +274,34 @@ def cmd_target_remove(args, out):
 
 def cmd_list(args, out):
     cfg = _load(args)
-    out.emit({"targets": [{"name": t.name, "server": t.server, "projects": t.projects} for t in cfg.targets]},
-             "\n".join("%s (%s): %s" % (t.name, t.server, ", ".join(t.projects) or "-") for t in cfg.targets))
+    out.emit({"targets": [{"name": t.name, "server": t.server, "projects": t.projects} for t in cfg.targets],
+              "keep_local": cfg.keep_local},
+             "\n".join(["%s (%s): %s" % (t.name, t.server, ", ".join(t.projects) or "-") for t in cfg.targets]
+                       + ["kept local: %s" % (", ".join(cfg.keep_local) or "-")]))
+    return 0
+
+
+def cmd_keep_local(args, out):
+    names = list(dict.fromkeys(args.project))
+    for name in names:
+        _check_name(name)
+    cfg = _load(args)
+    raw = copy.deepcopy(cfg.raw)
+    if args.remove:
+        for name in names:
+            if name not in cfg.keep_local:
+                raise ConfigError("%s is not kept local" % name)
+        kept = [n for n in cfg.keep_local if n not in names]
+    else:
+        for name in names:
+            owner = cfg.owner(name)
+            if owner:
+                raise SafetyError("%s is routed to target %s; remove it there first" % (name, owner.name))
+        kept = cfg.keep_local + [n for n in names if n not in cfg.keep_local]
+    if kept != cfg.keep_local:  # every name already kept: nothing to write
+        raw["source"]["keep_local"] = kept
+        _write(cfg.path, raw)
+    out.emit({"ok": True}, "%s: %s" % ("no longer kept local" if args.remove else "kept local", ", ".join(names)))
     return 0
 
 
@@ -294,6 +323,8 @@ def cmd_add(args, out):
     eng.run(target.store, ["cloud", "enroll", args.project], token)
     raw = copy.deepcopy(cfg.raw)
     next(t for t in raw["targets"] if t["name"] == target.name)["projects"].append(args.project)
+    if args.project in cfg.keep_local:  # routing it ends "stays local on purpose"
+        raw["source"]["keep_local"] = [n for n in cfg.keep_local if n != args.project]
     _write(cfg.path, raw)
     note = bridge.waiting_note(args.project) if bridge.source_lacks(eng, cfg, args.project) else None
     out.emit(dict({"ok": True}, **({"warning": note} if note else {})),
@@ -349,11 +380,20 @@ def cmd_run(args, out):
     return 0 if ok else 1
 
 
+UNROUTED_LIMIT = 10  # names the status warning lists
+
+
+def status_targets(cfg):
+    """Targets with each project's last run, from the config and state only (no Engram call). Shared by `status`
+    and the TUI, which must not read the main store on every refresh."""
+    state = bridge.read_state(cfg.path)
+    return [{"name": t.name, "projects": [{"name": p, "last_run": bridge.last_run(state, t.name, p)}
+                                          for p in t.projects]} for t in cfg.targets]
+
+
 def cmd_status(args, out):
     cfg = _load(args)
-    state = bridge.read_state(cfg.path)
-    targets = [{"name": t.name, "projects": [{"name": p, "last_run": bridge.last_run(state, t.name, p)}
-                                             for p in t.projects]} for t in cfg.targets]
+    targets = status_targets(cfg)
     lines = []
     for t in targets:
         for p in t["projects"]:
@@ -362,7 +402,22 @@ def cmd_status(args, out):
                 "waiting: no memories yet" if r.get("waiting") else "ok" if r["ok"] else "FAILED (%s)" % r["error"],
                 r["time"], " [remirror pending]" if r["pending_remirror"] else "")
             lines.append("%s/%s: %s" % (t["name"], p["name"], what))
-    out.emit({"targets": targets}, "\n".join(lines))
+    doc = {"targets": targets}
+    unrouted = None  # stays None (key omitted) unless the main store was actually read
+    if bridge.source_initialized(cfg):
+        try:  # the warning is extra: reading the main store must never change status's output or exit code
+            unrouted = bridge.source_view(bridge.make_engram(cfg), cfg)["unrouted"]
+        except Exception:
+            pass
+    if unrouted is not None:
+        doc["unrouted"] = unrouted
+    if unrouted:
+        shown = ", ".join(unrouted[:UNROUTED_LIMIT]) + (", \u2026" if len(unrouted) > UNROUTED_LIMIT else "")
+        lines += ["! %d project%s in no cloud: %s" % (len(unrouted), "" if len(unrouted) == 1 else "s", shown),
+                  "  route:      engram-bridge add %s --target %s" % (unrouted[0], cfg.targets[0].name
+                                                                      if cfg.targets else "<target>"),
+                  "  keep local: engram-bridge keep-local %s" % unrouted[0]]
+    out.emit(doc, "\n".join(lines))
     return 0
 
 
@@ -506,7 +561,7 @@ def cmd_version(args, out):
     return 0
 
 
-COMMANDS = {"init": cmd_init, "list": cmd_list, "add": cmd_add, "remove": cmd_remove, "run": cmd_run,
+COMMANDS = {"init": cmd_init, "list": cmd_list, "keep-local": cmd_keep_local, "add": cmd_add, "remove": cmd_remove, "run": cmd_run,
             "status": cmd_status, "doctor": cmd_doctor, "version": cmd_version,
             "install-schedule": cmd_install_schedule, "uninstall-schedule": cmd_uninstall_schedule,
             "project": cmd_project, "log": cmd_log, "source": cmd_source, "setup": cmd_setup, "tui": cmd_tui}

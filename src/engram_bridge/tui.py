@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from . import __version__, cli, schedule
 from . import config as cfgmod
+from .errors import BridgeError
 
 LOG_LINES = 200
 
@@ -233,14 +234,18 @@ class Model:
         return clean(cfgmod.config_path(self.config))
 
     def refresh(self):
-        rc, status, err = self.call("status")
+        try:  # not the `status` command: it also reads the main store (slow), which only startup and `g` may do
+            status = cli.status_targets(cfgmod.load(cfgmod.config_path(self.config)))
+        except BridgeError as ex:
+            self.targets, self.error = [], clean(str(ex))
+            return
         rc2, listing, err2 = self.call("list")
-        if rc or rc2 or not status or not listing:
-            self.targets, self.error = [], err if rc else err2
+        if rc2 or not listing:
+            self.targets, self.error = [], err2
             return
         servers = {t["name"]: t["server"] for t in listing["targets"]}
         self.targets = [{"name": t["name"], "server": servers.get(t["name"], ""), "projects": t["projects"]}
-                        for t in status["targets"]]
+                        for t in status]
         self.error = None
 
     def refresh_main(self):
@@ -251,6 +256,8 @@ class Model:
         if rc == 0 and doc and doc.get("ok") is True and names(doc.get("enrolled")) and names(doc.get("unknown")) \
                 and all(isinstance(doc.get(k), int) and not isinstance(doc.get(k), bool)
                         for k in ("local_only", "routed", "total")):
+            if "unrouted" in doc and not names(doc["unrouted"]):  # optional: an invalid list is as if absent
+                doc = {k: v for k, v in doc.items() if k != "unrouted"}
             self.main, self.main_error = doc, None
         else:
             self.main_error = err if rc else "unexpected answer from engram-bridge source"
@@ -783,7 +790,7 @@ def banner_height(look):
 
 
 MAIN_PREVIEW = 5  # projects the dashboard lists; the `c` panel lists them all
-MAIN_CHROME = 2  # the heading and the local-only line
+MAIN_CHROME = 2  # the heading and the local-only line (plus the warning line when projects are in no cloud)
 MAIN_MIN = 3  # heading, the "…and n more" line and the local-only line; fewer rows: the one-line summary
 
 
@@ -793,19 +800,19 @@ class MainPlan(NamedTuple):
     hidden: int  # projects not listed in those rows (they get the "…and n more" line when `shown` is not None)
 
 
-def main_plan(n, rows=None):
+def main_plan(n, rows=None, warn=0):
     """The one place that sizes the Main cloud block for `n` listed projects (enrolled + unknown). `_layout` asks for
     `.want` (no `rows`); `_draw_main` asks how the `rows` it was given are used. When the list is cut, the "…and n
     more" line takes one of the rows. The block only gets the rows the Targets and the Actions menu leave over, so
     the preview shrinks (fewer than 5 names, then none, then the one-line summary) before they do."""
     preview = min(n, MAIN_PREVIEW)
-    want = MAIN_CHROME + preview + (1 if n > MAIN_PREVIEW else 0)
+    want = MAIN_CHROME + warn + preview + (1 if n > MAIN_PREVIEW else 0)
     if rows is None or rows >= want:
         shown = preview
-    elif rows < MAIN_MIN:
+    elif rows < MAIN_MIN + warn:
         shown = None
     else:
-        shown = rows - MAIN_CHROME - 1
+        shown = rows - MAIN_CHROME - warn - 1
     return MainPlan(want, shown, n - (shown or 0))
 
 
@@ -815,10 +822,34 @@ def main_want(model):
         return 1
     if model.main is None:
         return 0
-    return main_plan(len(model.main["enrolled"]) + len(model.main["unknown"])).want
+    return main_plan(len(model.main["enrolled"]) + len(model.main["unknown"]), warn=_warn_rows(model.main)).want
 
 
-def _layout(h, w, look, stats, count, want=0):
+def _warn_of(model):
+    """The warning rows of a model's loaded Main cloud view (0 when it is not loaded or unavailable)."""
+    return 0 if model.main_error or model.main is None else _warn_rows(model.main)
+
+
+def _warn_rows(main):
+    """1 when the Main cloud view lists projects in no cloud (S17.5): they get their own warning line."""
+    return 1 if main.get("unrouted") else 0
+
+
+def unrouted_line(unrouted, width, g, indent="  "):
+    """`! N in no cloud: <names> • keep local: engram-bridge keep-local <first>`, the names cut to fit `width`."""
+    head = "! %d in no cloud: " % len(unrouted)
+    tail = "%skeep local: engram-bridge keep-local %s" % (g["sep"], clean(unrouted[0]))
+    room, shown = width - len(indent) - len(head) - len(tail), []
+    for name in unrouted:  # the names give way first: the hint is only clipped when even "…" leaves no room
+        cand = shown + [clean(name)]
+        if len(", ".join(cand) + (g["more"] if len(cand) < len(unrouted) else "")) > room:
+            break
+        shown = cand
+    names = ", ".join(shown) + (g["more"] if len(shown) < len(unrouted) else "")
+    return _fit(indent + head + names + tail, width, g["more"])
+
+
+def _layout(h, w, look, stats, count, want=0, warn=0):
     """The row budget of the home screen, or None when it does not fit. The list rows and the Actions heading share
     what is left under the Targets heading, above the rule, the message and the footer."""
     for full in (h >= FULL_ROWS and w >= FULL_COLS, False):
@@ -826,14 +857,14 @@ def _layout(h, w, look, stats, count, want=0):
         whole = h - len(wrap_help(w)) - 3 - top
         if whole < 1:
             continue
-        keep = 1 if want and whole > 1 else 0  # one row is always kept for the Main cloud one-liner
+        keep = min(1 + warn, whole - 1) if want and whole > 1 else 0  # rows always kept for the one-liner (+ warning)
         avail = whole - keep
         need = max(1, count)
         room = avail - min(need, 4) - 1  # what an Actions menu may take after its heading
         a_rows = min(len(ACTIONS), room) if room >= 1 else 0
         t_rows = min(need, avail - (a_rows + 1 if a_rows else 0))
         free = whole - t_rows - (a_rows + 1 if a_rows else 0)  # the kept row plus what the lists leave over
-        return Layout(full, top, t_rows, a_rows, min(want, free if full else 1) if keep else 0)
+        return Layout(full, top, t_rows, a_rows, min(want, free if full else keep) if keep else 0)
     return None
 
 
@@ -847,10 +878,13 @@ def _draw_main(scr, look, model, y, rows, width):
     main = model.main
     listed = [(g["lock"], n, "") for n in main["enrolled"]] + [("?", n, "  enrollment unknown") for n in main["unknown"]]
     local = "%d local-only (not in any cloud)" % main["local_only"]
-    plan = main_plan(len(listed), rows)
-    if plan.shown is None:  # no room for a useful list
+    warn = _warn_rows(main)
+    plan = main_plan(len(listed), rows, warn)
+    if plan.shown is None:  # no room for a useful list: the summary, then the warning when a row is left
         _seg(scr, y, 0, _fit("Main cloud (Engram): %d enrolled%s%d local-only%sc: view" % (
             len(main["enrolled"]), g["sep"], main["local_only"], g["sep"]), width, g["more"]), muted)
+        if warn and rows > 1:
+            _seg(scr, y + 1, 0, unrouted_line(main["unrouted"], width, g, ""), th.attr("warn"))
         return
     x = _seg(scr, y, 0, "Main cloud", th.attr("section"))
     _seg(scr, y, x + 2, "managed by Engram%sengram cloud enroll" % g["sep"], muted)
@@ -859,7 +893,9 @@ def _draw_main(scr, look, model, y, rows, width):
     if plan.hidden:
         _seg(scr, y + 1 + plan.shown, 0, _fit("  %sand %d more%sc: view all" % (g["more"], plan.hidden, g["sep"]),
                                               width, g["more"]), muted)
-    _seg(scr, y + rows - 1, 0, _fit("  " + local, width, g["more"]), muted)
+    _seg(scr, y + rows - 1 - warn, 0, _fit("  " + local, width, g["more"]), muted)
+    if warn:
+        _seg(scr, y + rows - 1, 0, unrouted_line(main["unrouted"], width, g), th.attr("warn"))
 
 
 def _frame(scr, look, y0, y1, x1, double=False):
@@ -931,7 +967,7 @@ def _render(scr, look, model, cursor, message, tone, focus="targets", acur=0):
     footer = wrap_help(w)
     rows = model.rows()
     stats = stats_of(model)
-    lay = _layout(h, w, look, stats, len(rows), main_want(model))
+    lay = _layout(h, w, look, stats, len(rows), main_want(model), _warn_of(model))
     if not lay:
         whole = getattr(scr, "outer", scr)  # the message gets the whole screen, margin included
         _put(whole, 0, 0, "terminal too small", whole.getmaxyx()[1] - 1)

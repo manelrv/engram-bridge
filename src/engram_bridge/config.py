@@ -28,6 +28,7 @@ class Config:
     raw: dict
     source: str
     targets: list = field(default_factory=list)
+    keep_local: list = field(default_factory=list)  # projects that stay in the main store on purpose
 
     def target(self, name):
         for t in self.targets:
@@ -125,6 +126,18 @@ def validate(raw):
                                   % (p, seen_projects[p], name))
             seen_projects[p] = name
         cfg.targets.append(Target(name, _store(t.get("store"), what), server, token, list(projects)))
+    kept = src.get("keep_local", [])
+    if not isinstance(kept, list):
+        raise ConfigError("config: source.keep_local must be a list")
+    for p in kept:
+        if not isinstance(p, str) or not PROJECT_RE.fullmatch(p):
+            raise ConfigError("config: invalid keep_local project name %r" % (p,))
+        if p in cfg.keep_local:
+            raise ConfigError("config: keep_local lists %r twice" % p)
+        if p in seen_projects:
+            raise ConfigError("config: project %r is in keep_local and in target %r; a kept-local project is not routed"
+                              % (p, seen_projects[p]))
+        cfg.keep_local.append(p)
     seen = {}
     for label, path in [("source", cfg.source)] + [("target " + t.name, t.store) for t in cfg.targets]:
         real = os.path.realpath(path)

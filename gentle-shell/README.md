@@ -77,6 +77,8 @@ On `session_start` the package runs `engram-bridge status --json` and `doctor --
 `ENGRAM_ROUTE_STARTUP_TIMEOUT_MS=<milliseconds>`; never blocks Pi). If any project has `last_run.ok === false` or `pending_remirror`, or a doctor check has status `fail`, it shows one
 short warning (at most 8 lines: a count line, at most 5 problems, `…`, and a hint). The two replies are used independently: if one times out or cannot be parsed it is ignored and a valid reply from the other can still warn. No problem found, engine missing, or nothing usable → silence.
 
+It also adds one line when `status --json` has an optional, non-empty `unrouted` array (projects in no cloud that are not declared local): `<N> project(s) in no cloud: <first 3 names>[, …] — route with /engram-route add <target>, or keep local with 'engram-bridge keep-local <project>'`. It counts as a problem (same cap and format), and alone it is enough to show the notice. An absent or malformed `unrouted` (not an array of valid project names, as from older engines) is ignored.
+
 ### Exit codes
 
 `0` ok · `1` some project failed (per-project errors are shown) · `2` usage/config error · `3` safety refusal (a safety check stopped that project before its next write; earlier steps of the run may already have happened).
