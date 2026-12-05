@@ -680,3 +680,58 @@ test("add shows the engine's warning after the confirmation; without one the not
     ]);
   } finally { e2.done(); }
 });
+
+// S17.6: projects in no cloud
+const UNROUTED_TAIL = "route with /engram-route add <target>, or keep local with 'engram-bridge keep-local <project>'";
+const withUnrouted = (unrouted) => ({ ...structuredClone(STATUS), unrouted });
+const FOOTER = "\nRun /engram-route sync, or 'engram-bridge doctor' for details.";
+
+test("session_start: unrouted alone triggers the notice with exact text (many)", async () => {
+  const { notes } = await startup({ status: { stdout: withUnrouted(["a", "b"]) } });
+  assert.deepEqual(notes, [{ l: "warning", m: `engram-route: 1 problem(s)\n2 projects in no cloud: a, b — ${UNROUTED_TAIL}${FOOTER}` }]);
+});
+
+test("session_start: unrouted singular for one project", async () => {
+  const { notes } = await startup({ status: { stdout: withUnrouted(["solo"]) } });
+  assert.equal(notes[0].m, `engram-route: 1 problem(s)\n1 project in no cloud: solo — ${UNROUTED_TAIL}${FOOTER}`);
+});
+
+test("session_start: more than 3 unrouted names are truncated with an ellipsis", async () => {
+  const { notes } = await startup({ status: { stdout: withUnrouted(["a", "b", "c", "d", "e"]) } });
+  assert.equal(notes[0].m, `engram-route: 1 problem(s)\n5 projects in no cloud: a, b, c, … — ${UNROUTED_TAIL}${FOOTER}`);
+});
+
+test("session_start: exactly 3 unrouted names have no ellipsis", async () => {
+  const { notes } = await startup({ status: { stdout: withUnrouted(["a", "b", "c"]) } });
+  assert.equal(notes[0].m, `engram-route: 1 problem(s)\n3 projects in no cloud: a, b, c — ${UNROUTED_TAIL}${FOOTER}`);
+});
+
+test("session_start: unrouted joins other problems", async () => {
+  const bad = withUnrouted(["z"]);
+  bad.targets[0].projects[0].last_run = { time: "t", ok: false, imported: 0, updated: 0, skipped: 0, pending_remirror: false, error: "boom" };
+  const { notes } = await startup({ status: { stdout: bad } });
+  assert.equal(notes[0].m, `engram-route: 2 problem(s)\npersonal/alpha: last sync failed (boom)\n1 project in no cloud: z — ${UNROUTED_TAIL}${FOOTER}`);
+});
+
+test("session_start: empty, absent or invalid unrouted adds no line", async () => {
+  for (const u of [[], undefined, "a", null, {}, ["ok", 3], ["bad name"], ["-x"]]) {
+    const { notes } = await startup({ status: { stdout: u === undefined ? STATUS : withUnrouted(u) } });
+    assert.deepEqual(notes, [], JSON.stringify(u));
+  }
+});
+
+test("session_start: invalid unrouted leaves existing problems unchanged", async () => {
+  const bad = withUnrouted(["bad name"]);
+  bad.targets[0].projects[0].last_run = { time: "t", ok: true, imported: 0, updated: 0, skipped: 0, pending_remirror: true, error: null };
+  const { notes } = await startup({ status: { stdout: bad } });
+  assert.equal(notes[0].m, `engram-route: 1 problem(s)\npersonal/alpha: remirror pending${FOOTER}`);
+});
+
+test("session_start: preserves the entire valid unrouted project name", async () => {
+  const name = "customer-support-integration-regression-tests";
+  const { notes } = await startup({ status: { stdout: withUnrouted([name]) } });
+  assert.deepEqual(notes, [{
+    l: "warning",
+    m: `engram-route: 1 problem(s)\n1 project in no cloud: ${name} — ${UNROUTED_TAIL}${FOOTER}`,
+  }]);
+});

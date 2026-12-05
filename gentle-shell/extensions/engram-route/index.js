@@ -238,6 +238,10 @@ async function startupCheck(ctx) {
       else if (lr?.pending_remirror) problems.push(`${tg.name}/${p.name}: remirror pending`);
     }
   }
+  const un = status.json?.unrouted;
+  if (Array.isArray(un) && un.length > 0 && un.every((n) => typeof n === "string" && PROJECT_RE.test(n))) {
+    problems.push(`${un.length} project${un.length === 1 ? "" : "s"} in no cloud: ${un.slice(0, 3).join(", ")}${un.length > 3 ? ", …" : ""} — route with /engram-route add <target>, or keep local with 'engram-bridge keep-local <project>'`);
+  }
   for (const c of objects(doctor.json?.checks)) {
     if (c.status === "fail") problems.push(`doctor ${clean(c.id, 40)}${c.target ? ` [${clean(c.target, 40)}]` : ""}: ${clean(c.message, 120)}`);
   }
