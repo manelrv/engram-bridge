@@ -103,7 +103,9 @@ engram-bridge doctor                                   # check engram, servers, 
 engram-bridge install-schedule                         # launchd (macOS) / systemd user timer (Linux), every 30 min
 ```
 
-Other commands: `list`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--config PATH`, and every command except `setup` and `tui` accepts `--json` (`setup` and `tui` are for humans: with `--json`, or without a TTY, they are a usage error; `--config PATH` works). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Projects in no cloud: `status` (text and `--json`) and the dashboard warn about main-store projects that are not enrolled in Engram's own cloud, not routed to any target and not declared local on purpose (`! 2 projects in no cloud: foo, bar`, with the `add` and `keep-local` commands to fix it). `engram-bridge keep-local PROJECT...` declares projects that stay local (`--remove` undoes it; the Gentle Shell package shows the same warning when a session starts). It never routes anything by itself.
+
+Other commands: `list`, `keep-local PROJECT... [--remove]`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--config PATH`, and every command except `setup` and `tui` accepts `--json` (`setup` and `tui` are for humans: with `--json`, or without a TTY, they are a usage error; `--config PATH` works). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
 ## Terminal panel
 
@@ -134,7 +136,7 @@ The look is the Rosé Pine palette of the Engram and Gentle AI terminal tools. O
 
 The banner and the stats card need at least 39 rows and 77 columns (the terminal's own margin included). On a smaller terminal (80x24 included) the header is one line (`⇄ engram-bridge  SYNC: OK n/m` and the config path) and the stats sit inline on the **Targets** heading, so the targets list and the menu stay visible; the Targets list scrolls (`n/m` shows the cursor position) and the menu is hidden only when there is no room left for it.
 
-Projects you route are never picked from a list: you add the current directory's project or type a name. Under the Targets and the Actions menu, a dimmed, read-only **Main cloud** section previews up to 5 of the main store's projects that are enrolled in Engram's own cloud (`◇`, `#` in ASCII; `?` when unknown), then `…and n more • c: view all`, and how many are local-only; `c` opens the full list. They are managed by Engram (`engram cloud enroll`), not by engram-bridge; the section is read with `engram-bridge source` at startup and on `g`, and is never selectable. On small terminals it is the one line `Main cloud (Engram): n enrolled • m local-only • c: view`.
+Projects you route are never picked from a list: you add the current directory's project or type a name. Under the Targets and the Actions menu, a dimmed, read-only **Main cloud** section previews up to 5 of the main store's projects that are enrolled in Engram's own cloud (`◇`, `#` in ASCII; `?` when unknown), then `…and n more • c: view all`, and how many are local-only; `c` opens the full list. They are managed by Engram (`engram cloud enroll`), not by engram-bridge; the section is read with `engram-bridge source` at startup and on `g`, and is never selectable. On small terminals it is the one line `Main cloud (Engram): n enrolled • m local-only • c: view`. When some projects are in no cloud, a yellow line `! n in no cloud: names • keep local: engram-bridge keep-local name` closes the section (on small terminals it is a second line under the one-line summary; long names are shortened with `…` before the `keep-local` hint is clipped).
 
 ## Gentle Shell
 
@@ -157,7 +159,7 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - When the config is invalid, `doctor` still hides the token variable names it can read from the file.
 - Keychain / `secret-tool` lookups run without `ENGRAM_*` variables or other targets' token variables.
 - A target's token reaches only calls on that target's store. Never the source, never another target.
-- The source store is used only for `export`, enrollment status, `engram projects list` (the read-only `source` view) and project resolution.
+- The source store is used only for `export`, enrollment status, `engram projects list` (the read-only `source` view, also read by `status` for the "in no cloud" warning) and project resolution. `keep-local` makes no `engram` call.
 - Source and target stores must be different directories. Both canonical paths and existing directory identities are checked.
 - Immediately before every write (import, sync, remirror, enroll), the target store must report **exactly one** `Server:` line equal to the configured server. This check runs without the token. A refused target stops before its next write; other targets still run.
 - Exit code `3` means a safety check stopped that project before its next write; earlier steps of the run may already have happened.

@@ -391,6 +391,14 @@ class MainCloudModel(ModelBase):
         self.assertEqual([(r.kind, r.project) for r in self.m.rows()],
                          [("target", None), ("project", "a"), ("target", None), ("project", "b")])
 
+    def test_refresh_reads_no_main_store_while_status_still_returns_unrouted(self):
+        self.set("src projects list", "Projects (1):\n  solo  1 obs  1 sessions  0 prompts\n")
+        self.m.refresh()
+        self.assertEqual([t["name"] for t in self.m.targets], ["alpha", "beta"])
+        self.assertEqual([c for c in self.log() if c["argv"][:2] in (["projects", "list"], ["cloud", "status"])], [])
+        rc, doc, _ = self.cli_json("status")
+        self.assertEqual((rc, doc["unrouted"]), (0, ["solo"]))
+
     def test_failure_is_kept_as_a_reason_and_clears_on_success(self):
         self.set("src projects list", "garbage\n")
         self.m.refresh_main()
@@ -1026,6 +1034,57 @@ class Look(ModelBase):
         lines = [line.strip() for line in scr.frames[0]]
         self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only \u2022 c: view", lines)
         self.assertFalse(any("\u25c7 m-one" in line for line in lines))
+
+    # --- S17.5: warning for projects in no cloud ---
+    def test_unrouted_warning_line_is_yellow_and_the_last_row_of_the_main_cloud_block(self):
+        look = tui.Look(tui.Theme(fake_curses(256)), tui.UNICODE)
+        scr = self.frame(look, rows=60, cols=100, model=self.main_model(dict(self.MAIN, unrouted=["foo", "bar"])))
+        want = "  ! 2 in no cloud: foo, bar \u2022 keep local: engram-bridge keep-local foo"
+        lines = scr.lines()
+        self.assertIn(want, lines)
+        self.assertEqual(lines[lines.index("  7 local-only (not in any cloud)") + 1], want)
+        self.assertEqual(scr.attr_of("! 2 in no cloud"), look.theme.attr("warn"))
+
+    def test_unrouted_warning_ascii_fallback_and_names_fitted_to_the_width(self):
+        look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        names = ["project-%02d" % i for i in range(12)]
+        lines = self.frame(look, rows=60, cols=100, model=self.main_model(dict(self.MAIN, unrouted=names))).lines()
+        line = next(l for l in lines if "in no cloud" in l)
+        self.assertTrue(line.startswith("  ! 12 in no cloud: project-00, project-01"))
+        self.assertTrue(line.endswith("... | keep local: engram-bridge keep-local project-00"), line)
+        self.assertNotIn("project-11", line)
+        self.assertLessEqual(len(line), 100)
+        self.assertTrue(all(ord(c) < 128 for l in lines for c in l))
+
+    def test_unrouted_fits_names_before_clipping_hint_at_80x24(self):
+        name = "release-notes-v2"
+        scr = FakeScreen(24, 80)
+        m = self.main_model(dict(self.MAIN, unrouted=[name]))
+        self.assertTrue(tui._render(tui.Inset(scr), self.uni(), m, 0, "ready", "info"))
+        self.assertIn(f" \u2022 keep local: engram-bridge keep-local {name}", "\n".join(scr.lines()))
+
+    def test_compact_keeps_summary_and_adds_warning(self):
+        m = self.main_model(dict(self.MAIN, unrouted=["foo"]))
+        text = "\n".join(self.frame(self.uni(), rows=24, cols=80, model=m).lines())
+        self.assertIn("Main cloud (Engram): 3 enrolled \u2022 7 local-only \u2022 c: view", text)
+        self.assertIn("! 1 in no cloud: foo \u2022 keep local: engram-bridge keep-local foo", text)
+
+    def test_unrouted_warning_is_otherwise_absent(self):
+        m = self.main_model(dict(self.MAIN, unrouted=["foo"]))
+        for model in (self.main_model(), self.main_model(dict(self.MAIN, unrouted=[]))):
+            text = "\n".join(self.frame(self.uni(), rows=60, cols=100, model=model).lines())
+            self.assertNotIn("in no cloud", text)
+
+    def test_refresh_main_keeps_a_valid_unrouted_list_without_extra_engram_calls(self):
+        doc = dict(self.MAIN, unrouted=["foo"])
+        m = self.model()
+        with mock.patch.object(m, "call", return_value=(0, doc, "")) as call:
+            m.refresh_main()
+        self.assertEqual((call.call_count, m.main["unrouted"]), (1, ["foo"]))
+        for bad in ("foo", ["bad/name"], [1]):
+            with mock.patch.object(m, "call", return_value=(0, dict(self.MAIN, unrouted=bad), "")):
+                m.refresh_main()
+            self.assertEqual((m.main["total"], m.main.get("unrouted")), (12, None), bad)
 
     # --- S11.4: preview of 5, `c` panel, one row budget ---
     def enrolled(self, n, unknown=()):

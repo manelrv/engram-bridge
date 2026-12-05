@@ -288,10 +288,9 @@ class ListAddRemove(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(doc, {"contract": 1, "targets": [
             {"name": "alpha", "server": "https://a.example", "projects": ["a"]},
-            {"name": "beta", "server": "https://b.example", "projects": ["b"]}]})
+            {"name": "beta", "server": "https://b.example", "projects": ["b"]}], "keep_local": []})
         _, out, _ = self.cli("list")
-        self.assertIn("alpha", out)
-        self.assertIn("a", out)
+        self.assertEqual(out, "alpha (https://a.example): a\nbeta (https://b.example): b\nkept local: -\n")
 
     def test_add_enrolls_in_target_store_and_saves(self):
         self.set("tA cloud status --project newp", status_out("x", False))
@@ -358,7 +357,7 @@ class Status(Base):
         self.assertEqual(doc, {"contract": 1, "targets": [
             {"name": "alpha", "projects": [{"name": "a", "last_run": None}]},
             {"name": "beta", "projects": [{"name": "b", "last_run": None}]}]})
-        self.assertEqual(self.log(), [])
+        self.assertEqual([c["argv"][0] for c in self.log()], ["projects"])  # only the S17.4 source read, which failed
         self.cli("run")
         _, doc, _ = self.cli_json("status")
         lr = doc["targets"][0]["projects"][0]["last_run"]

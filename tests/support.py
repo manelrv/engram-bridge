@@ -150,12 +150,15 @@ class Base(unittest.TestCase):
             t["token"] = tok
         return t
 
-    def write_config(self, targets=None, source=None):
+    def write_config(self, targets=None, source=None, keep_local=None):
         if targets is None:
             targets = [self.target("alpha", "tA", ["a"]), self.target("beta", "tB", ["b"])]
         os.makedirs(self.cfgdir, exist_ok=True)
         with open(self.cfg, "w") as f:
-            json.dump({"version": 1, "source": {"store": source or self.src}, "targets": targets}, f)
+            src = {"store": source or self.src}
+            if keep_local is not None:
+                src["keep_local"] = list(keep_local)
+            json.dump({"version": 1, "source": src, "targets": targets}, f)
 
     def log(self):
         try:

@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 
+- Warning for projects in no cloud: main-store projects that are not enrolled in Engram's own cloud, not routed to a target and not declared local on purpose. New optional `source.keep_local` config key and `engram-bridge keep-local PROJECT... [--remove]` (no `engram` call; `add` of a kept project takes it off the list; `list` shows `keep_local`). `source` gains `unrouted`; `status` reads it and, when it is not empty, prints `! N project(s) in no cloud: …` with the `add` and `keep-local` commands (JSON: optional `unrouted`, absent when the main store could not be read; `status` never fails because of it). The dashboard shows one yellow warning line in its Main cloud section, and the Gentle Shell package adds a session-start notice for the same projects (older engines without `unrouted` show none). All additive, contract 1.
 - JSON error envelope: a missing config file adds a stable `"code": "config_not_found"` (additive, contract 1; text output unchanged). The Gentle Shell `/engram-route setup` detects a missing config by that code and keeps the old `config not found` text prefix as a fallback for older engines.
 - Docs: Windows is not supported natively; use WSL (Ubuntu). README compatibility table and guide troubleshooting.
 

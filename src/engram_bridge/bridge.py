@@ -127,12 +127,17 @@ def source_lacks(eng, cfg, project):
         return False
 
 
+def source_initialized(cfg):
+    """True when the source directory holds Engram's engram.db; otherwise engram would create a store there."""
+    return os.path.exists(os.path.join(cfg.source, "engram.db"))
+
+
 def source_view(eng, cfg):
     """Read-only view of the source store: its projects and their cloud enrollment. Only `projects list` and
     `cloud status --project P` run, on the source store, without any token."""
-    if not os.path.exists(os.path.join(cfg.source, "engram.db")):  # not an initialized store: engram would create one
+    if not source_initialized(cfg):
         return {"ok": True, "store": cfg.source, "server": None, "enrolled": [], "unknown": [], "routed": 0,
-                "local_only": 0, "total": 0}
+                "local_only": 0, "total": 0, "unrouted": []}
     names = source_projects(eng, cfg)
     enrolled, unknown, server = [], [], None
     for name in names:
@@ -149,7 +154,8 @@ def source_view(eng, cfg):
     rest = [n for n in names if n not in enrolled and n not in unknown]
     return {"ok": True, "store": cfg.source, "server": server, "enrolled": enrolled, "unknown": unknown,
             "routed": sum(1 for n in names if cfg.owner(n)), "local_only": sum(1 for n in rest if not cfg.owner(n)),
-            "total": len(names)}
+            "total": len(names),
+            "unrouted": [n for n in rest if not cfg.owner(n) and n not in cfg.keep_local]}
 
 
 def ensure_not_source_enrolled(eng, cfg, project):

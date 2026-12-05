@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": { "store": "~/.engram" },
+  "source": { "store": "~/.engram", "keep_local": ["scratch-notes"] },
   "targets": [
     {
       "name": "client-a",

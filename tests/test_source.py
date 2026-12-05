@@ -25,7 +25,8 @@ class Source(Base):
         rc, doc, _ = self.cli_json("source")
         self.assertEqual(rc, 0)
         self.assertEqual(doc, {"ok": True, "store": self.src, "server": SRC, "enrolled": ["alpha"],
-                               "unknown": ["delta"], "routed": 1, "local_only": 1, "total": 4, "contract": 1})
+                               "unknown": ["delta"], "routed": 1, "local_only": 1, "total": 4,
+                               "unrouted": ["gamma"], "contract": 1})
 
     def test_only_reads_on_the_source_store_without_any_token(self):
         self.cli_json("source")
@@ -128,7 +129,8 @@ class Source(Base):
         os.remove(os.path.join(self.src, "engram.db"))  # leaves an empty directory
         rc, doc, _ = self.cli_json("source")
         self.assertEqual((rc, doc), (0, {"ok": True, "store": self.src, "server": None, "enrolled": [],
-                                         "unknown": [], "routed": 0, "local_only": 0, "total": 0, "contract": 1}))
+                                         "unknown": [], "routed": 0, "local_only": 0, "total": 0, "unrouted": [],
+                                         "contract": 1}))
         self.assertEqual(self.log(), [])
         self.assertEqual(os.listdir(self.src), [])
 
