@@ -41,6 +41,8 @@ is not verifiable before the repository is public.
 
 A project without memories in the main store yet is shown as `waiting (no memories yet)` (the optional boolean `waiting`; never a failure, no startup notice), and an `add` reply's optional string `warning` is shown after the confirmation; a non-boolean `waiting` or non-string `warning` is rejected like any malformed reply.
 
+**Pull-back (S15.6, display only):** a target the engine marks `pull: true` in `list --json` shows as `<name> [pull]` in the status table and in the `tui` panel's Status. The last-run cell appends ` [pulled <i> new, <u> upd]` from the optional `last_run.pull` (`{imported, updated, skipped}`), and `sync` result lines append `, pulled <i> new, <u> upd` (a waiting line: `waiting (no memories yet); pulled <i> new, <u> upd`) from the result's `pull`. Pull writes into the main store through the engine only; this package adds no pull command or question (`/engram-route setup` creates the config and the target without pull; turn it on afterwards with `engram-bridge target pull <name> on`). Absent or invalid optional fields (non-boolean `pull`, a `pull` object that is not three non-negative integers) are ignored, so older engines keep working. A result with `ok: false` is always shown as `FAILED` (and in the session-start notice), even if `waiting` is also `true`.
+
 `--project NAME` overrides the current project for status, add, remove, or sync. `--all` is only valid with `sync`, is mutually exclusive with `--project`, and neither flag may be repeated.
 
 **Current project rule:** `--project NAME` uses the given name and `sync --all` does not need a project lookup. Otherwise,

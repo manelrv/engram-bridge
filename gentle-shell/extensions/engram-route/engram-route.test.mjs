@@ -735,3 +735,78 @@ test("session_start: preserves the entire valid unrouted project name", async ()
     m: `engram-route: 1 problem(s)\n1 project in no cloud: ${name} — ${UNROUTED_TAIL}${FOOTER}`,
   }]);
 });
+
+// S15.6: pull-back marker and pulled counts; failed always wins over waiting.
+const PULL_LIST = { contract: 1, targets: [
+  { name: "personal", server: "https://x", pull: true, projects: ["alpha", "beta"] },
+  { name: "client-b", server: "https://y", pull: false, projects: [] },
+] };
+const withPull = (pull) => {
+  const s = structuredClone(STATUS);
+  s.targets[0].projects[0].last_run.pull = pull;
+  return s;
+};
+
+test("status marks a pull target and shows the pulled counts of last_run.pull", async () => {
+  const e = env({ list: { stdout: PULL_LIST }, status: { stdout: withPull({ imported: 2, updated: 1, skipped: 5 }) } });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx());
+    assert.match(notes[0].m, /personal \[pull\]  \* alpha  ok 2026-12-02T10:29:10\+01:00 \(0 new, 1 upd, 11 skip\) \[pulled 2 new, 1 upd\]/);
+    assert.match(notes[0].m, /personal \[pull\]  beta\s+never/);
+    assert.equal(notes[0].l, "info");
+  } finally { e.done(); }
+});
+
+test("status without pull fields (older engine) is unchanged; invalid pull values are ignored", async () => {
+  const e = env({});
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx());
+    assert.doesNotMatch(notes[0].m, /pull/);
+  } finally { e.done(); }
+  for (const bad of [{ imported: -1, updated: 0, skipped: 0 }, { imported: 1.5, updated: 0, skipped: 0 }, { imported: "2", updated: 0, skipped: 0 }, { imported: 1, updated: 0 }, [1, 2, 3], "x", 7]) {
+    const list = structuredClone(PULL_LIST); list.targets[1].pull = "yes";
+    const e2 = env({ list: { stdout: list }, status: { stdout: withPull(bad) } });
+    try {
+      const { cmd, notes, ctx } = load();
+      await cmd.handler("", ctx());
+      assert.equal(notes[0].l, "info");
+      assert.doesNotMatch(notes[0].m, /pulled/);
+      assert.match(notes[0].m, /personal \[pull\]  \* alpha  ok /);
+    } finally { e2.done(); }
+  }
+});
+
+test("sync result lines show pulled counts; waiting keeps its text plus the counts", async () => {
+  const base = { target: "personal", ok: true, imported: 0, updated: 0, skipped: 0, remirrored: false, pending_remirror: false, error: null };
+  const run = { stdout: { contract: 1, ok: true, results: [
+    { ...base, project: "alpha", imported: 3, pull: { imported: 2, updated: 1, skipped: 4 } },
+    { ...base, project: "beta", waiting: true, pull: { imported: 5, updated: 0, skipped: 0 } },
+    { ...base, project: "gamma", pull: { imported: -1, updated: 0, skipped: 0 } },
+  ] } };
+  const e = env({ run });
+  try {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("sync --all", ctx());
+    assert.deepEqual(notes, [{ l: "info", m: "Sync ok\npersonal/alpha: ok (3 new, 0 upd, 0 skip), pulled 2 new, 1 upd\npersonal/beta: waiting (no memories yet); pulled 5 new, 0 upd\npersonal/gamma: ok (0 new, 0 upd, 0 skip)" }]);
+  } finally { e.done(); }
+});
+
+test("ok:false with waiting:true is FAILED in status, sync and the session notice", async () => {
+  const status = structuredClone(STATUS);
+  status.targets[0].projects[0].last_run = { ...WAITING_RUN, ok: false, error: "pull: boom" };
+  const e = env({ status: { stdout: status }, run: { code: 1, stdout: { contract: 1, ok: false, results: [{ target: "personal", project: "alpha", ok: false, waiting: true, imported: 0, updated: 0, skipped: 0, pending_remirror: false, error: "pull: boom" }] } } });
+  try {
+    const { cmd, notes, ctx, handlers } = load();
+    await cmd.handler("", ctx());
+    assert.match(notes[0].m, /personal  \* alpha  FAILED 2026-12-02T10:29:10\+01:00 \(0 new, 0 upd, 0 skip\)/);
+    assert.doesNotMatch(notes[0].m, /waiting/);
+    await cmd.handler("sync", ctx());
+    assert.deepEqual(notes[1], { l: "error", m: "Sync finished with failures\npersonal/alpha: FAILED — pull: boom" });
+    handlers.session_start({}, ctx());
+    await settled();
+    assert.equal(notes[2].l, "warning");
+    assert.match(notes[2].m, /personal\/alpha: last sync failed \(pull: boom\)/);
+  } finally { e.done(); }
+});
