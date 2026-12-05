@@ -13,6 +13,7 @@ from . import tokens
 from .errors import BridgeError, CommandFailed, ConfigError, ParseError, SafetyError
 
 ERROR_LIMIT = 300
+PULL_KEYS = ("imported", "updated", "skipped")
 
 
 @dataclass
@@ -28,13 +29,16 @@ class Result:
     error: str | None = None
     refused: bool = False
     waiting: bool = False  # the project has no memories in the main store yet
+    pull: dict | None = None  # counts of the pull into the main store; set only when that step ran
 
     def to_json(self):
         d = asdict(self)
         del d["refused"]
-        if not d.pop("waiting"):  # the field exists only for a waiting project: other replies are unchanged
-            return d
-        return dict(d, waiting=True)
+        if d.pop("pull") is not None:  # optional fields exist only when they apply: other replies are unchanged
+            d["pull"] = dict(self.pull)
+        if d.pop("waiting"):
+            d["waiting"] = True
+        return d
 
 
 def make_engram(cfg):
@@ -54,7 +58,7 @@ def read_state(cfg_path):
     return state
 
 
-def last_run(state, target, project):
+def last_run(state, target, project, pull_target=False):
     entry = state["targets"].get(target, {}).get(project)
     if not isinstance(entry, dict):
         return None
@@ -64,6 +68,9 @@ def last_run(state, target, project):
            "error": eg.redact(entry["error"])[:ERROR_LIMIT] if entry.get("error") else None}
     if entry.get("waiting") is True:
         doc["waiting"] = True
+    pull = entry.get("pull")  # shown only while the target still has pull on
+    if pull_target and isinstance(pull, dict) and all(type(pull.get(k)) is int for k in PULL_KEYS):
+        doc["pull"] = {k: pull[k] for k in PULL_KEYS}
     return doc
 
 
@@ -163,6 +170,44 @@ def ensure_not_source_enrolled(eng, cfg, project):
         raise SafetyError("%s is enrolled in the source store's cloud; refusing" % project)
 
 
+def import_counts(out, token=None):
+    """(imported, updated, skipped) from an `engram import` reply, fail closed."""
+    try:
+        return eg.parse_import(out)
+    except ParseError as ex:
+        raise BridgeError("cannot parse import output (%s): %s" % (ex, eg.redact(out.strip(), [token])[-200:]))
+
+
+def unknown_project(ex, p):
+    """True only for exactly Engram's `unknown project` failure: the project has no memories in that store yet."""
+    return ex.returncode == 1 and ex.output in ("engram: unknown project: %s\n" % p, "engram: unknown project: %s" % p)
+
+
+def pull_project(eng, cfg, target, r, tmp):
+    """Pull-back (target opted in): export the project from the TARGET store and import it into the MAIN store with
+    `engram import` (idempotent by sync_id, last-writer-wins). The main store is never created and nothing else is
+    written to it; neither call carries a token. Any failure is reported as `pull: ...`."""
+    p = r.project
+    try:
+        if not source_initialized(cfg):
+            raise BridgeError("the main store %s has no engram.db; refusing to create it" % cfg.source)
+        path = os.path.join(tmp, p + ".pull.json")
+        try:
+            eng.run(target.store, ["export", path, "--project", p])
+        except CommandFailed as ex:
+            if not (r.waiting and unknown_project(ex, p)):  # only a waiting project may have nothing anywhere yet
+                raise
+            r.pull = dict.fromkeys(PULL_KEYS, 0)
+            return
+        ensure_not_source_enrolled(eng, cfg, p)  # the sync above can be long: re-check right before the write
+        out = eng.run(cfg.source, ["import", path])
+        r.pull = dict(zip(PULL_KEYS, import_counts(out)))
+    except SafetyError:
+        raise  # the refusal keeps its own message and exit code 3
+    except BridgeError as ex:
+        raise BridgeError("pull: %s" % ex)
+
+
 def bridge_project(eng, cfg, target, token, r, tmp):
     p = r.project
     ensure_not_source_enrolled(eng, cfg, p)
@@ -170,16 +215,17 @@ def bridge_project(eng, cfg, target, token, r, tmp):
     try:
         eng.run(cfg.source, ["export", path, "--project", p])
     except CommandFailed as ex:
-        if ex.returncode == 1 and ex.output in ("engram: unknown project: %s\n" % p, "engram: unknown project: %s" % p):
-            r.waiting = True  # exactly Engram's "no such project" line, nothing else: no memories yet
-            return
-        raise
+        if not unknown_project(ex, p):
+            raise
+        r.waiting = True  # exactly Engram's "no such project" line, nothing else: no memories yet
+        if target.pull:  # a new machine gets the project from the cloud: sync it into the target store, then pull
+            check_server(eng, target, token)
+            eng.run(target.store, ["sync", "--cloud", "--project", p], token)
+            pull_project(eng, cfg, target, r, tmp)
+        return
     check_server(eng, target, token)
     out = eng.run(target.store, ["import", path], token)
-    try:
-        r.imported, r.updated, r.skipped = eg.parse_import(out)
-    except ParseError as ex:
-        raise BridgeError("cannot parse import output (%s): %s" % (ex, eg.redact(out.strip(), [token])[-200:]))
+    r.imported, r.updated, r.skipped = import_counts(out, token)
     if r.updated > 0:
         r.pending_remirror = True
     check_server(eng, target, token)
@@ -189,6 +235,8 @@ def bridge_project(eng, cfg, target, token, r, tmp):
         eng.run(target.store, ["cloud", "upgrade", "remirror", "--project", p], token)
         r.pending_remirror = False
         r.remirrored = True
+    if target.pull:
+        pull_project(eng, cfg, target, r, tmp)
 
 
 def select(cfg, target=None, project=None):
@@ -235,7 +283,7 @@ def run(cfg, eng, target=None, project=None, dry_run=False):
             state["targets"].setdefault(r.target, {})[r.project] = {
                 "time": now, "ok": r.ok, "imported": r.imported, "updated": r.updated,
                 "skipped": r.skipped, "pending_remirror": r.pending_remirror, "error": r.error,
-                **({"waiting": True} if r.waiting else {})}
+                **({"waiting": True} if r.waiting else {}), **({"pull": r.pull} if r.pull else {})}
         if results:
             cfgmod.save(cfgmod.state_path(cfg.path), state)
     return results

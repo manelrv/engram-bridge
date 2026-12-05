@@ -20,6 +20,7 @@ class Target:
     server: str
     token: dict | None
     projects: list
+    pull: bool = False  # also bring the target's memories into the main store (`engram import`)
 
 
 @dataclass
@@ -125,7 +126,10 @@ def validate(raw):
                 raise ConfigError("project %r is listed in targets %r and %r; a project belongs to one target"
                                   % (p, seen_projects[p], name))
             seen_projects[p] = name
-        cfg.targets.append(Target(name, _store(t.get("store"), what), server, token, list(projects)))
+        pull = t.get("pull", False)
+        if not isinstance(pull, bool):
+            raise ConfigError("%s: pull must be true or false" % what)
+        cfg.targets.append(Target(name, _store(t.get("store"), what), server, token, list(projects), pull))
     kept = src.get("keep_local", [])
     if not isinstance(kept, list):
         raise ConfigError("config: source.keep_local must be a list")

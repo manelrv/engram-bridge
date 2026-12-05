@@ -215,6 +215,26 @@ jpy '[c["status"] for c in d["checks"] if c["id"] == "target.server_health"] == 
 [ "$(count_in pg-company "$SIDE_MARK")" = 0 ] && ok "company cloud never received side" || bad "company cloud never received side"
 [ "$(count_in pg-company "$WORK_MARK")" -gt 0 ] && ok "company cloud holds work data" || bad "company cloud holds work data"
 
+# 7b. pull-back: a memory that exists only in the target store reaches the main store after `run` on a pull target
+PULL_MARK=MARK-PULL-$(openssl rand -hex 6)
+eg "$TGT" save "pulled note" "$PULL_MARK body" --project side --topic side/pulled >/dev/null
+run_bridge j run --json
+eg "$SRC" export "$LAB/src-side-nopull.json" --project side >/dev/null
+{ [ "$j_RC" = 0 ] && jpy '"pull" not in d["results"][0]' <<<"$j_OUT" && ! grep -q "$PULL_MARK" "$LAB/src-side-nopull.json"; } \
+  && ok "non-pull target: the target-only memory does not reach the main store" || bad "non-pull target stays one-way" "rc=$j_RC out=$j_OUT"
+run_bridge k target pull personal on --json
+{ [ "$k_RC" = 0 ] && jpy 'd["ok"] is True' <<<"$k_OUT"; } && ok "target pull personal on: exit 0" || bad "target pull on" "rc=$k_RC out=$k_OUT"
+run_bridge l run --json
+eg "$SRC" export "$LAB/src-side-pull.json" --project side >/dev/null
+{ [ "$l_RC" = 0 ] && jpy 'd["ok"] is True and d["results"][0]["pull"]["imported"] == 1' <<<"$l_OUT" && grep -q "$PULL_MARK" "$LAB/src-side-pull.json"; } \
+  && ok "pull target: run imports the target-only memory into the main store (imported 1)" || bad "pull target run" "rc=$l_RC out=$l_OUT stderr=$(cat "$LAB/stderr.l")"
+run_bridge m run --json
+{ [ "$m_RC" = 0 ] && jpy 'd["results"][0]["pull"]["imported"] == 0 and d["results"][0]["pull"]["updated"] == 0' <<<"$m_OUT"; } \
+  && ok "pull target: a second run imports nothing new (idempotent)" || bad "pull idempotent" "rc=$m_RC out=$m_OUT"
+[ "$(count_in pg-company "$PULL_MARK")" = 0 ] && ok "company cloud never received the pulled memory" || bad "company cloud never received the pulled memory"
+run_bridge n target pull personal off --json
+{ [ "$n_RC" = 0 ] && jpy 'd["ok"] is True' <<<"$n_OUT"; } && ok "target pull personal off: exit 0" || bad "target pull off" "rc=$n_RC out=$n_OUT"
+
 # 8. misconfigured token -> exit 3 and nothing pushed
 before=$(dump_db pg-personal | python3 -I -c 'import hashlib,sys; print(hashlib.md5(sys.stdin.buffer.read()).hexdigest())')
 eg "$SRC" save "side note 3" "$SIDE_MARK body 3 NOT-PUSHED" --project side --topic side/3 >/dev/null

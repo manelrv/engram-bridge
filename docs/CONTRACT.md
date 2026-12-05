@@ -6,8 +6,9 @@ Gentle Shell package. Anything not listed here is internal and may change.
 ## Concepts
 
 - **Source store**: the Engram data directory your agents write to (the store served by your local Engram daemon).
-  The bridge only *reads* it: `engram export --project` and `engram cloud status --project` (to refuse projects that
-  the source store already replicates to its own cloud).
+  The bridge only *reads* it (`engram export --project` and `engram cloud status --project`, to refuse projects that
+  the source store already replicates to its own cloud), unless a target has `pull` on: then, and only then, it also
+  writes it with `engram import` of that target's routed projects (see *Pull-back* below).
 - **Target**: a second Engram data directory with its own cloud server and token. Listed projects are copied from the
   source store into the target store and pushed to the target's cloud.
 - A project belongs to **at most one target**.
@@ -57,12 +58,13 @@ All commands accept `--json` (machine output on stdout, human output suppressed)
 |---|---|
 | `engram-bridge init [--source DIR]` | Create the config file (refuses to overwrite). `--source` defaults to `$ENGRAM_DATA_DIR`, else `~/.engram`, only when the option is omitted: an explicit empty `--source=` is a usage error (exit `2`). The directory must be an initialized Engram store (it holds `engram.db`), otherwise exit `2` and nothing is written. The text output names the store only when it was defaulted (`created PATH (source store: DIR)`; with `--source DIR` it is `created PATH`) and the JSON has `"source": "<store>"` (additive, contract 1). |
 | `engram-bridge target add NAME [--store DIR] --server URL [--token-keychain SERVICE [--token-keychain-account ACCOUNT] \| --token-secret-tool K=V... \| --token-env VAR] [--token-stdin] [--no-configure-store]` | Add a target. `--store` defaults to `~/.engram-NAME` only when omitted; an explicit empty `--store=` is a usage error (exit `2`, nothing written). Unless `--no-configure-store`, first runs `engram cloud config --server URL` against the target store (sanitized environment, no token) and requires its `cloud status` to report exactly one `Server:` line equal to URL; otherwise nothing is saved (exit `3`). `--token-keychain-account` sets the keychain `account` (default `$USER`); it requires `--token-keychain` (exit `2`). `--token-stdin` reads the token from stdin (exactly one line: up to the first line break, which is dropped; it does not wait for EOF and nothing after that line is used), stores it in the Keychain item (`security -i` fed on stdin with `add-generic-password -U`) or the `secret-tool` item (`secret-tool store --label=engram-bridge K V...`, token on stdin) that the other flag names, reads it back to verify, then continues as above. It requires `--token-keychain` or `--token-secret-tool`, cannot be combined with `--token-env`, and refuses an interactive terminal on stdin (the token would be echoed: pipe it; usage error, exit `2`, nothing stored). `--token-secret-tool` with a repeated key (`service=a service=b`) is a usage error (exit `2`, before any helper runs). An empty token, one with a control character, one that `security -i` cannot take unquoted (anything outside letters, digits and `. _ ~ + / = : @ -`, or starting with `-`; also applied to the service and account), a helper failure or a failed read-back is refused with exit `3` and the target is not saved; the message never contains the token or helper output. The target is validated before the secret store is touched, and `--token-stdin` is refused with exit `3` (nothing stored or saved, message names the other target, never the token) when another configured target already references the same Keychain service and account (account default `$USER`) or the same `secret-tool` attribute set, and with exit `3` (nothing stored or saved, message names the item as `keychain:SERVICE` / `secret-tool:K=V,...`, never a token) when that item already exists with a different value (the same value proceeds); the existing item must be provably absent (`security` exit 44, `secret-tool lookup` exit 1 with no output) or readable: a timeout, dismissed prompt, locked store, other exit code or undecodable output is refused the same way (exit `3`, nothing stored or saved). Rotation is manual: update the item with `security` / `secret-tool`, then run `target add` without `--token-stdin`. A later failure (for example the server check) leaves the stored secret in place. The token never appears in argv, stdout, stderr, config or state. |
+| `engram-bridge target pull NAME on\|off` | Turn pull-back on or off for a target: writes the optional boolean `pull` through the normal config write (`on` sets `true`, `off` removes the key). Unknown target: exit `2`, nothing written. Already in that state: no write, still exit `0`. No `engram` call, no token. Text `pull on for target NAME` / `pull off for target NAME`; JSON `{"ok": true, "contract": 1}`. A `pull` that is not a boolean in the config is a config error (exit `2`). `target add ... --pull` sets it on the new target. |
 | `engram-bridge target remove NAME` | Remove a target from the config (never deletes data). |
-| `engram-bridge list` | Projects per target, and the projects kept local on purpose (text: a last line `kept local: a, b`, or `kept local: -`). |
+| `engram-bridge list` | Projects per target (text: `NAME (SERVER) [pull]: a, b`, the marker only for pull targets), and the projects kept local on purpose (text: a last line `kept local: a, b`, or `kept local: -`). |
 | `engram-bridge keep-local PROJECT... [--remove]` | Add one or more names to `source.keep_local` (names are validated first; a name already kept is a no-op; a name listed in a target is refused with exit `3`, `PROJECT is routed to target NAME; remove it there first`; nothing is written when any name is refused). With `--remove` it removes them; a name that is not kept is a usage/config error (exit `2`, `PROJECT is not kept local`, nothing written). No `engram` call and no token. Text: `kept local: a, b` / `no longer kept local: a, b`; JSON `{"ok": true, "contract": 1}`. `add` of a kept project removes it from `keep_local` in the same config write. |
 | `engram-bridge add PROJECT --target NAME` | Enroll PROJECT in the target store and add it to the target's list. Refused if the source store's cloud has it enrolled, if it already belongs to another target, or if the target's server check fails. After a successful add it reads the main store's project list (the same fail-closed parser as `source`); when the list was read and does not contain PROJECT it adds the note `PROJECT has no memories in the main store yet; engram-bridge will copy it once it has some` (text: a second line; JSON: the optional `warning` string). When the list cannot be read there is no note, and the add never fails because of it. |
 | `engram-bridge remove PROJECT` | Remove PROJECT from its target's list (never deletes data). |
-| `engram-bridge run [--target NAME] [--project P] [--dry-run]` | Bridge the listed projects. Explicitly empty selectors exit `2` before invoking Engram. |
+| `engram-bridge run [--target NAME] [--project P] [--dry-run]` | Bridge the listed projects. Explicitly empty selectors exit `2` before invoking Engram. For a **pull target** it also pulls each routed project back into the **main store** (see *Pull-back* below); `--dry-run` lines for pull targets end with ` -> export (target) -> import (main)`. |
 | `engram-bridge status` | Last result per project (`waiting: no memories yet at TIME` for a waiting project). It also reads the `source` view (read-only, no token); when that succeeds and `unrouted` is not empty, text output ends with the warning `! N project(s) in no cloud: NAMES` (at most 10 names, then `, …`), `  route:      engram-bridge add FIRST --target TARGET` (the first target, `<target>` without targets) and `  keep local: engram-bridge keep-local FIRST`. A failure reading the main store never changes `status`'s output or exit code. |
 | `engram-bridge doctor` | Environment checks (engram binary/version, stores, servers, tokens, schedule). |
 | `engram-bridge install-schedule [--interval MINUTES]` / `uninstall-schedule` | launchd agent (macOS) or systemd user timer (Linux). |
@@ -103,6 +105,8 @@ Every JSON document has `"contract": 1`.
  "keep_local": ["scratch-notes"]}
 ```
 
+`list` targets also carry the boolean `pull`: `{"name": "personal", "server": "https://…", "pull": false, "projects": []}`.
+
 `status`:
 ```json
 {"contract": 1, "targets": [{"name": "personal", "projects": [
@@ -113,6 +117,8 @@ Every JSON document has `"contract": 1`.
 
 `last_run` is `null` when the project never ran. It has the optional boolean `waiting`, present (and `true`) only when the last run found the project without memories in the main store (see `run`).
 
+`last_run` also has the optional `pull` object `{"imported": n, "updated": n, "skipped": n}` (see *Pull-back*); status text appends ` [pulled N new, M upd]`.
+
 `run`:
 ```json
 {"contract": 1, "ok": false, "results": [
@@ -122,10 +128,18 @@ Every JSON document has `"contract": 1`.
 
 A project that has no memories in the main store yet is **waiting**, not failed: when the export from the source store
 fails with exit code 1 and the output is exactly the single line `engram: unknown project: <the requested project>`
-(Engram 3.7.2), nothing is imported, synced or remirrored for it and its result is `"ok": true` with zero counts and
+(Engram 3.7.2), nothing is imported, synced or remirrored for it (a pull target still syncs it from the cloud and pulls it, see *Pull-back*) and its result is `"ok": true` with zero counts and
 the optional field `"waiting": true` (absent otherwise; the state's `last_run` gets the same field). The exit code is
 not affected, and a pending remirror owed from an earlier run stays owed. Any other export failure (other text, extra
 lines, another project name, another exit code) is a failure as before. The next run that finds memories clears it.
+
+### Pull-back (opt-in, writes the main store)
+
+A target with `"pull": true` (default `false`; set with `target pull NAME on` or `target add --pull`) makes `run` do, per routed project (respecting `--target` and `--project`), after the normal push (main export → target import → target `sync --cloud`): `engram export` of that project from the **target** store, then `engram import` of that file into the **main** store (Engram's own import: idempotent by sync id, last writer wins by `updated_at`, no merge). **This writes the main store.** A waiting project skips the push export/import but still runs the target `sync --cloud` and the pull; if it is waiting and the target store does not have it either, the pull counts are all `0`. A failed result is never shown as waiting in text output (`FAILED`), and `status` shows `pull` only while the target has pull on.
+
+Guards: only projects routed to the target, pulled only from their owner target; the source-cloud enrollment refusal (exit `3`) runs first, is checked again immediately before the import (the sync can be long), and blocks the pull; the main store is written only by `engram import` (sanitized environment, `ENGRAM_DATA_DIR` = main store, no token) and is never created: Engram reports a store without `engram.db` as `Project enrollment: unavailable`, which the enrollment guard refuses as before (exit `3`, nothing imported), and the pull step checks `engram.db` again as defense in depth; a pull failure (including `engram: unknown project` from the target store of a project that is not waiting) marks that project failed with an `error` starting `pull: ` (exit `1`), deletes and rewrites nothing, and the next run retries (no state is kept for it).
+
+The result gains the optional `"pull": {"imported": n, "updated": n, "skipped": n}`, only for pull targets and only when the pull step ran (the state's `last_run` gets the same field); other results are unchanged. Text: `NAME/P: 3 imported, 0 updated, 1 skipped, pulled 2 new, 1 upd`, or `NAME/P: waiting: no memories yet in the main store; pulled 2 new, 1 upd`. Additive, contract stays `1`.
 
 `add` (when the main store lacks the project): `{"contract": 1, "ok": true, "warning": "my-side-project has no memories in the main store yet; engram-bridge will copy it once it has some"}`; `warning` is absent otherwise.
 

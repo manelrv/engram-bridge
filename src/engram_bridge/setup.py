@@ -98,7 +98,7 @@ def _steps(config, out, done, line, yes, secret, running):
     while backend not in ("none", "keychain" if mac else "secret-tool"):
         backend = line("   answer %s or none" % ("keychain" if mac else "secret-tool"))
     args = _ns(config, name=name, store=target_store, server=server, token_keychain=None, token_keychain_account=None,
-               token_secret_tool=None, token_env=None, token_stdin=False, no_configure_store=False)
+               token_secret_tool=None, token_env=None, token_stdin=False, no_configure_store=False, pull=False)
     stdin_text = None
     if backend != "none":
         if mac:

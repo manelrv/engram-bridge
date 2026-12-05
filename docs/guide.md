@@ -26,7 +26,7 @@ Engram keeps your memories in a **store** (a data directory) and can replicate *
    │  ~/.engram   │   (Engram's own sync)    └───────────────┘
    └──────┬───────┘
           │ engram-bridge run: export the projects you listed
-          │ (read only: the main store is never written)
+          │ (read only; written only by `engram import` if a target has pull on)
           ▼
    ┌───────────────────┐  engram sync --cloud  ┌──────────────────────┐
    │ TARGET store      │ ────────────────────▶ │ TARGET cloud         │
@@ -41,7 +41,7 @@ Engram keeps your memories in a **store** (a data directory) and can replicate *
 
 | Term | Meaning |
 |---|---|
-| Source (main) store | The Engram data directory your agents write to. Read only for the bridge: `export`, enrollment status, project list, project resolution. |
+| Source (main) store | The Engram data directory your agents write to. Read only for the bridge (`export`, enrollment status, project list, project resolution), except `engram import` for a target with pull-back on. |
 | Target | A second Engram data directory with its own cloud server and token. |
 | Project | An Engram project name. Belongs to at most one target. |
 | Run | Per project: export from the main store, import into the target store, `sync --cloud`, remirror when owed. |
@@ -50,10 +50,23 @@ Engram keeps your memories in a **store** (a data directory) and can replicate *
 
 ### The same project on several machines
 
-The bridge copies in **one direction only**: main store → target store → target cloud. It never writes the main store, so memories that another machine pushed to the target cloud do not reach the agents of this machine through the bridge.
+By default the bridge copies in **one direction only**: main store → target store → target cloud. It never writes the main store, so memories that another machine pushed to the target cloud do not reach the agents of this machine through the bridge, unless you opt in to [pull-back](#pull-back) for the target.
 
 - **The other machine has no main cloud of its own** (a personal laptop, a VM): do not route the project there. Point that machine's Engram at your target cloud (`engram cloud config --server URL`, with its token), enroll the project (`engram cloud enroll PROJECT`) and sync it with `engram sync --cloud --project PROJECT`, or with Engram's background autosync (`ENGRAM_CLOUD_AUTOSYNC=1` plus `ENGRAM_CLOUD_SERVER` and `ENGRAM_CLOUD_TOKEN` for its daemon). That sync goes both ways: it also brings down what other machines pushed.
-- **Both machines have a main store that replicates elsewhere** (for example two work laptops): route the project on each machine; each one pushes its own memories, but neither pulls the other's into its main store. Bringing them back is planned for a later version as an opt-in per target.
+- **Both machines have a main store that replicates elsewhere** (for example two work laptops): route the project on each machine; each one pushes its own memories, but neither pulls the other's into its main store, unless the target has pull-back on (below).
+
+#### Pull-back
+
+**Pull-back writes your main store.** It is off by default and opt-in per target (`target pull NAME on`, or `target add --pull`). When on, after the normal push `run` exports each routed project from the TARGET store (which `sync --cloud` has just filled from the cloud) and imports it into the MAIN store with Engram's own `engram import`: idempotent by sync id, last writer wins by `updated_at`, no merge. **This writes the main store**, so it is off unless you ask for it.
+
+```bash
+engram-bridge target pull personal on     # or: target add personal ... --pull
+engram-bridge target pull personal off
+```
+
+`target pull` only edits the config (no `engram` call, no token); asking for the state the target is already in writes nothing. With pull on, for each routed project `run` does: push as usual (main export → target import → target `sync --cloud`), then `export` that project from the target store and `engram import` it into the main store. Counts appear in `run` (`pulled N new, M upd`), `status` and the JSON `pull` object.
+
+Guards: only routed projects, from their owner target only; a project enrolled in the main store's cloud is refused first (exit `3`, checked again right before the import) and never pulled; the main store is written only by `engram import` (sanitized environment, no token) and never created (a store without `engram.db` is refused by the enrollment check exactly as without pull-back: exit `3`, nothing imported); a pull failure never deletes or rewrites anything and the next run retries. On a new machine the project is *waiting* (not in the main store yet): `run` still syncs it from the cloud and pulls it, so it appears in the main store. If the same memory was edited on two machines, Engram keeps the newest `updated_at` (no merge).
 
 ## 2. Install
 
