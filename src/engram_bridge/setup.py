@@ -98,7 +98,7 @@ def _steps(config, out, done, line, yes, secret, running):
     while backend not in ("none", "keychain" if mac else "secret-tool"):
         backend = line("   answer %s or none" % ("keychain" if mac else "secret-tool"))
     args = _ns(config, name=name, store=target_store, server=server, token_keychain=None, token_keychain_account=None,
-               token_secret_tool=None, token_env=None, token_stdin=False, no_configure_store=False)
+               token_secret_tool=None, token_env=None, token_stdin=False, no_configure_store=False, pull=False)
     stdin_text = None
     if backend != "none":
         if mac:
@@ -122,6 +122,12 @@ def _steps(config, out, done, line, yes, secret, running):
         sys.stdin = real_stdin
     done.append("target %s added (token stored in %s)" % (name, "the Keychain" if args.token_keychain
                                                           else "secret-tool" if args.token_secret_tool else "none"))
+
+    if yes("Also bring this target's cloud memories into this machine's main store?", False):
+        running[:] = ["while turning pull on for target %s" % name]
+        cli.cmd_target_pull(_ns(config, name=name, state="on"), out)  # the same path as `target pull NAME on`
+        running.clear()
+        done.append("pull on for target %s" % name)
 
     print("\n4. checks:")
     cli.cmd_doctor(_ns(config), out)

@@ -64,11 +64,22 @@ def build_parser():
     ta.add_argument("--token-stdin", action="store_true",
                     help="read the token from stdin (one line) and store it in the Keychain or secret-tool item "
                          "named by --token-keychain / --token-secret-tool; never passed in argv")
+    ta.add_argument("--pull", action="store_true",
+                    help="also bring this target's cloud memories into the MAIN store after each run (`engram import`; "
+                         "this writes the main store; default off)")
     ta.add_argument("--no-configure-store", action="store_true",
                     help="do not run `engram cloud config --server URL` against the target store")
     tr = tsub.add_parser("remove", parents=[common], help="remove a target from the config (never deletes data)",
                         allow_abbrev=False)
     tr.add_argument("name")
+
+    tp = tsub.add_parser("pull", parents=[common], allow_abbrev=False,
+                         help="turn pull-back on or off for a target (writes the main store when on)",
+                         description="Pull-back: when on, `run` also exports each routed project from the target store "
+                                     "and imports it into the MAIN store with `engram import` (idempotent, "
+                                     "last-writer-wins). This writes the main store. No Engram call is made here.")
+    tp.add_argument("name")
+    tp.add_argument("state", choices=["on", "off"])
 
     cmd("list", "projects per target, and the projects kept local on purpose")
     c = cmd("keep-local", "declare projects that stay in the main store only (no warning for them); no Engram call")
@@ -223,6 +234,8 @@ def cmd_target_add(args, out):
                 raise ConfigError("--token-secret-tool: duplicate attribute %r" % k)
             attrs[k] = v
         t["token"] = {"secret_tool": {"attributes": attrs}}
+    if args.pull:
+        t["pull"] = True
     raw["targets"].append(t)
     new_cfg = cfgmod.validate(raw)
     new = new_cfg.target(args.name)
@@ -262,6 +275,21 @@ def cmd_target_add(args, out):
     return 0
 
 
+def cmd_target_pull(args, out):
+    cfg = _load(args)
+    want = args.state == "on"
+    if cfg.target(args.name).pull != want:  # already in that state: no write
+        raw = copy.deepcopy(cfg.raw)
+        t = next(t for t in raw["targets"] if t["name"] == args.name)
+        if want:
+            t["pull"] = True
+        else:
+            del t["pull"]
+        _write(cfg.path, raw)
+    out.emit({"ok": True}, "pull %s for target %s" % (args.state, args.name))
+    return 0
+
+
 def cmd_target_remove(args, out):
     cfg = _load(args)
     cfg.target(args.name)
@@ -274,9 +302,11 @@ def cmd_target_remove(args, out):
 
 def cmd_list(args, out):
     cfg = _load(args)
-    out.emit({"targets": [{"name": t.name, "server": t.server, "projects": t.projects} for t in cfg.targets],
+    out.emit({"targets": [{"name": t.name, "server": t.server, "pull": t.pull, "projects": t.projects}
+                          for t in cfg.targets],
               "keep_local": cfg.keep_local},
-             "\n".join(["%s (%s): %s" % (t.name, t.server, ", ".join(t.projects) or "-") for t in cfg.targets]
+             "\n".join(["%s (%s)%s: %s" % (t.name, t.server, " [pull]" if t.pull else "", ", ".join(t.projects) or "-")
+                        for t in cfg.targets]
                        + ["kept local: %s" % (", ".join(cfg.keep_local) or "-")]))
     return 0
 
@@ -346,6 +376,11 @@ def cmd_remove(args, out):
     return 0
 
 
+def _pulled(pull, sep):
+    """The pulled counts for a run line or status, empty when the pull step did not run."""
+    return "%spulled %d new, %d upd" % (sep, pull["imported"], pull["updated"]) if pull else ""
+
+
 def cmd_run(args, out):
     for flag, values in (("--target", args.target), ("--project", args.project)):
         if "" in values:
@@ -363,12 +398,13 @@ def cmd_run(args, out):
     lines = []
     for r in results:
         if args.dry_run:
-            lines.append("%s/%s: would export (source) -> import -> sync --cloud (target)" % (r.target, r.project))
-        elif r.waiting:
-            lines.append("%s/%s: waiting: no memories yet in the main store" % (r.target, r.project))
+            lines.append("%s/%s: would export (source) -> import -> sync --cloud (target)%s" % (
+                r.target, r.project, " -> export (target) -> import (main)" if cfg.target(r.target).pull else ""))
+        elif r.ok and r.waiting:
+            lines.append("%s/%s: waiting: no memories yet in the main store%s" % (r.target, r.project, _pulled(r.pull, "; ")))
         elif r.ok:
-            lines.append("%s/%s: %d imported, %d updated, %d skipped" % (r.target, r.project, r.imported,
-                                                                         r.updated, r.skipped))
+            lines.append("%s/%s: %d imported, %d updated, %d skipped%s" % (r.target, r.project, r.imported, r.updated,
+                                                                           r.skipped, _pulled(r.pull, ", ")))
     out.emit(doc, "\n".join(lines))
     if not out.json:
         for r in results:
@@ -387,7 +423,7 @@ def status_targets(cfg):
     """Targets with each project's last run, from the config and state only (no Engram call). Shared by `status`
     and the TUI, which must not read the main store on every refresh."""
     state = bridge.read_state(cfg.path)
-    return [{"name": t.name, "projects": [{"name": p, "last_run": bridge.last_run(state, t.name, p)}
+    return [{"name": t.name, "projects": [{"name": p, "last_run": bridge.last_run(state, t.name, p, t.pull)}
                                           for p in t.projects]} for t in cfg.targets]
 
 
@@ -399,8 +435,9 @@ def cmd_status(args, out):
         for p in t["projects"]:
             r = p["last_run"]
             what = "never run" if not r else "%s at %s%s" % (
-                "waiting: no memories yet" if r.get("waiting") else "ok" if r["ok"] else "FAILED (%s)" % r["error"],
-                r["time"], " [remirror pending]" if r["pending_remirror"] else "")
+                "FAILED (%s)" % r["error"] if not r["ok"] else "waiting: no memories yet" if r.get("waiting") else "ok",
+                r["time"], (" [remirror pending]" if r["pending_remirror"] else "")
+                + (" [%s]" % _pulled(r["pull"], "") if "pull" in r else ""))
             lines.append("%s/%s: %s" % (t["name"], p["name"], what))
     doc = {"targets": targets}
     unrouted = None  # stays None (key omitted) unless the main store was actually read
@@ -576,7 +613,7 @@ def main(argv=None):
     args.config = getattr(args, "config", None)
     out = Out(args.json)
     if args.command == "target":
-        fn = cmd_target_add if args.target_command == "add" else cmd_target_remove
+        fn = {"add": cmd_target_add, "pull": cmd_target_pull, "remove": cmd_target_remove}[args.target_command]
     else:
         fn = COMMANDS[args.command]
     try:

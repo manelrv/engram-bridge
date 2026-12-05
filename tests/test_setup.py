@@ -72,12 +72,12 @@ class Setup(Base):
     def test_the_add_current_project_step_shows_the_note(self):
         self.set("src projects list", "Projects (1):\n  other  1 obs  1 session  0 prompts\n")
         self.set(".engram-personal cloud status --project notes", status_out(SERVER, False))
-        rc, out, err = self.go(["", "", SERVER, "", "", "y", "n"])
+        rc, out, err = self.go(["", "", SERVER, "", "", "", "y", "n"])
         self.assertEqual((rc, err), (0, ""))
         self.assertIn("added notes to target personal\nnotes has no memories in the main store yet; "
                       "engram-bridge will copy it once it has some\n", out)
 
-    HAPPY = ["", "", SERVER, "", "", "", "n"]  # defaults, server, default dir/backend, no project, no schedule
+    HAPPY = ["", "", SERVER, "", "", "", "", "n"]  # defaults, server, default dir/backend, no pull, no project, no schedule
 
     def config(self):
         with open(self.cfg) as f:
@@ -197,7 +197,7 @@ class Setup(Base):
     def test_a_tokenless_localhost_target_asks_no_token(self):
         local = "http://localhost:7437"
         self.set(".engram-personal cloud status", status_out(local, True))
-        rc, _, _ = self.go(["", "", local, "", "none", "", "n"], token=None)
+        rc, _, _ = self.go(["", "", local, "", "none", "", "", "n"], token=None)
         self.assertEqual(rc, 0)
         self.assertNotIn("token", self.config()["targets"][0])
         self.assertEqual(self.helper_calls(), [])
@@ -212,14 +212,14 @@ class Setup(Base):
     def test_abort_at_each_prompt_leaves_only_the_confirmed_steps(self):
         # (index of the line prompt that aborts, or None for the token prompt) -> what must exist afterwards
         for abort_at, secret_abort in ((0, False), (1, False), (2, False), (3, False), (4, False), (None, True),
-                                       (5, False), (6, False)):
+                                       (5, False), (6, False), (7, False)):
             with self.subTest(abort_at=abort_at, secret=secret_abort):
                 for d in (self.cfgdir, self.fake):
                     for n in os.listdir(d) if os.path.isdir(d) else []:
                         if n in ("config.json", "state.json", "store.json", "calls.jsonl"):
                             os.remove(os.path.join(d, n))
                 self.prompts = []
-                answers = ["", "", SERVER, "", "", "", ""]
+                answers = ["", "", SERVER, "", "", "", "", ""]
                 rc, out, err = self.go(answers, abort_at=abort_at, abort_secret=secret_abort)
                 self.assertEqual(rc, 1)
                 self.assertIn("aborted", err)
@@ -228,7 +228,7 @@ class Setup(Base):
                     self.assertIn("Nothing was changed", err)
                     continue
                 targets = self.config()["targets"]
-                added = abort_at in (5, 6)
+                added = abort_at in (5, 6, 7)
                 self.assertEqual(len(targets), 1 if added else 0)
                 self.assertEqual("target personal added" in err, added)
                 self.assertEqual("config created" in err, True)
@@ -237,7 +237,7 @@ class Setup(Base):
 
     def test_ctrl_c_while_a_step_runs_gives_the_same_done_so_far_report(self):
         with mock.patch.object(schedule, "install", side_effect=KeyboardInterrupt):
-            rc, _, err = self.go(["", "", SERVER, "", "", "n", ""])
+            rc, _, err = self.go(["", "", SERVER, "", "", "", "n", ""])
         self.assertEqual(rc, 1)
         self.assertIn("aborted", err)
         self.assertIn("Done so far: config created", err)
@@ -265,12 +265,12 @@ class Setup(Base):
         self.assertNotIn("Nothing was changed", err)
         os.path.exists(self.cfg) and os.remove(self.cfg)
         with mock.patch.object(setup.cli, "cmd_add", side_effect=KeyboardInterrupt):
-            rc, _, err = self.go(["", "", SERVER, "", "", "y", "n"])
+            rc, _, err = self.go(["", "", SERVER, "", "", "", "y", "n"])
         self.assertIn("interrupted while adding project notes", err)
         self.assertIn("target personal added", err)
 
     def test_a_prompt_time_abort_keeps_the_plain_report(self):
-        rc, _, err = self.go(self.HAPPY, abort_at=5)
+        rc, _, err = self.go(self.HAPPY, abort_at=6)
         self.assertEqual(rc, 1)
         self.assertIn("Nothing else was changed", err)
         self.assertNotIn("interrupted while", err)
@@ -284,7 +284,7 @@ class Setup(Base):
         self.assertIn("Nothing else was changed", err)  # the checks are read-only
 
     def test_the_current_project_and_the_schedule_are_offered_and_done_on_yes(self):
-        rc, out, _ = self.go(["", "", SERVER, "", "", "y", ""])
+        rc, out, _ = self.go(["", "", SERVER, "", "", "", "y", ""])
         self.assertEqual(rc, 0)
         self.assertEqual(self.config()["targets"][0]["projects"], ["notes"])
         self.assertIn(["cloud", "enroll", "notes"], [r["argv"] for r in self.calls(".engram-personal")])
@@ -297,11 +297,33 @@ class Setup(Base):
 
     def test_a_failing_optional_step_is_reported_and_the_exit_is_non_zero(self):
         self.set("src projects alias resolve", "not json")
-        rc, out, err = self.go(["", "", SERVER, "", "", "y", "n"])
+        rc, out, err = self.go(["", "", SERVER, "", "", "", "y", "n"])
         self.assertEqual(rc, 1)
         self.assertIn("project not added", err)
         self.assertEqual(self.config()["targets"][0]["projects"], [])
         self.assertIn("target personal added", out)  # the confirmed steps still stand in the summary
+
+    PULL_PROMPT = "Also bring this target's cloud memories into this machine's main store? [y/N]: "
+
+    def test_the_pull_question_is_asked_after_the_target_and_defaults_to_no(self):
+        rc, out, err = self.go(self.HAPPY)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(self.prompts[5], self.PULL_PROMPT)
+        self.assertNotIn("pull", self.config()["targets"][0])
+        self.assertNotIn("pull on for target", out)
+
+    def test_yes_to_the_pull_question_turns_pull_on_like_target_pull(self):
+        rc, out, err = self.go(["", "", SERVER, "", "", "y", "", "n"])
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIs(self.config()["targets"][0]["pull"], True)
+        self.assertIn("pull on for target personal\n", out)
+        self.assertIn("pull on", out.split("6. summary:")[1])
+
+    def test_escape_at_the_pull_question_keeps_the_target_and_does_not_set_pull(self):
+        rc, _, err = self.go(self.HAPPY, abort_at=5)
+        self.assertEqual(rc, 1)
+        self.assertIn("target personal added", err)
+        self.assertNotIn("pull", self.config()["targets"][0])
 
 
 class Entry(Base):

@@ -848,3 +848,29 @@ test("panel add shows the engine's warning; a plain add notice is unchanged", as
     assert.deepEqual(h.notes.map((n) => n.m), ["Project 'gamma' now routes to 'client-b'. Run /engram-route sync to push now."]);
   } finally { e2.done(); }
 });
+
+// S15.6: panel pull marker/counts and failed-before-waiting.
+test("panel Status marks pull targets and shows pulled counts", async () => {
+  const status = structuredClone(STATUS);
+  status.targets[0].projects[0].last_run.pull = { imported: 2, updated: 1, skipped: 5 };
+  const list = { contract: 1, targets: [{ name: "personal", server: "https://x", pull: true, projects: ["alpha", "beta"] }, { name: "client-b", server: "https://y", projects: [] }] };
+  const e = env({ status: { stdout: status }, list: { stdout: list } });
+  try {
+    const h = harness({ select: ["Status"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.match(h.notes[0].m, /personal \[pull\]  alpha\s+ok 2026-12-02T10:29:10\+01:00 \(0 new, 1 upd, 11 skip\) \[pulled 2 new, 1 upd\]/);
+    assert.match(h.notes[0].m, /personal \[pull\]  beta\s+never/);
+  } finally { e.done(); }
+});
+
+test("panel Status shows ok:false with waiting:true as FAILED with its cause", async () => {
+  const status = structuredClone(STATUS);
+  status.targets[0].projects[0].last_run = { time: "t", ok: false, imported: 0, updated: 0, skipped: 0, pending_remirror: false, error: "pull: boom", waiting: true };
+  const e = env({ status: { stdout: status } });
+  try {
+    const h = harness({ select: ["Status"] });
+    await h.cmd.handler("tui", h.ctx);
+    assert.match(h.notes[0].m, /alpha\s+FAILED t \(0 new, 0 upd, 0 skip\) — pull: boom/);
+    assert.doesNotMatch(h.notes[0].m, /waiting/);
+  } finally { e.done(); }
+});

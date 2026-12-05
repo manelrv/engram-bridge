@@ -100,9 +100,13 @@ const validLastRun = (lr) => lr === null || lr === undefined
 // `withError` is only for the tui panel; the plain command's output stays as it was.
 // The cause of a multi-line error is on its last non-empty line.
 const lastLine = (s) => String(s).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
+// Optional `pull` counts (S15): three non-negative integers, else ignored whole (older engines, bad values).
+const pullCounts = (p) => p !== null && typeof p === "object" && ["imported", "updated", "skipped"].every((k) => Number.isInteger(p[k]) && p[k] >= 0)
+  ? `pulled ${p.imported} new, ${p.updated} upd` : "";
+// A failed result is never shown as waiting: `ok` decides first.
 const lastRunText = (lr, withError = false) => lr == null ? "never"
-  : lr.waiting === true ? `waiting (no memories yet) ${clean(lr.time, 25)}`
-  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lastLine(lr.error), 300)}` : ""}`;
+  : lr.ok === true && lr.waiting === true ? `waiting (no memories yet) ${clean(lr.time, 25)}${pullCounts(lr.pull) ? ` [${pullCounts(lr.pull)}]` : ""}`
+  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${pullCounts(lr.pull) ? ` [${pullCounts(lr.pull)}]` : ""}${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lastLine(lr.error), 300)}` : ""}`;
 
 function table(rows) {
   const w = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
@@ -123,15 +127,18 @@ async function showStatus(parsed, ctx, withError = false) {
     ? `engram-route — project: unknown. ${USE_PROJECT}`
     : `engram-route — project: ${project} → ${targetName ?? "source only"}`;
   const rows = [["TARGET", "PROJECT", "LAST RUN"]];
+  // `pull` is optional in `list`: only a real boolean true marks a target.
+  const pulls = new Set(objects(list.json.targets).filter((t) => t.pull === true).map((t) => t.name));
+  const label = (n) => (pulls.has(n) ? `${n} [pull]` : n);
   const seen = new Set();
   for (const t of objects(status.json.targets)) {
     for (const p of objects(t.projects)) {
       seen.add(`${t.name}/${p.name}`);
-      rows.push([t.name, (p.name === project ? "* " : "") + p.name, lastRunText(p.last_run, withError)]);
+      rows.push([label(t.name), (p.name === project ? "* " : "") + p.name, lastRunText(p.last_run, withError)]);
     }
   }
   for (const t of objects(list.json.targets)) {
-    for (const p of Array.isArray(t.projects) ? t.projects : []) if (!seen.has(`${t.name}/${p}`)) rows.push([t.name, (p === project ? "* " : "") + p, "never"]);
+    for (const p of Array.isArray(t.projects) ? t.projects : []) if (!seen.has(`${t.name}/${p}`)) rows.push([label(t.name), (p === project ? "* " : "") + p, "never"]);
   }
   ctx.ui.notify(rows.length === 1 ? `${head}\n(no routed projects)` : `${head}\n${table(rows)}`, "info");
 }
@@ -160,8 +167,8 @@ async function sync(parsed, ctx) {
   }
   if (r.code === 0 && r.json.ok !== true) return ctx.ui.notify("engram-bridge sync returned an unexpected result", "error");
   if (results.length === 0) return ctx.ui.notify("Nothing to sync (no routed projects matched).", r.code === 0 ? "info" : "error");
-  const lines = results.map((x) => x.waiting === true ? `${x.target}/${x.project}: waiting (no memories yet)` : x.ok === true
-    ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)`
+  const lines = results.map((x) => x.ok === true && x.waiting === true ? `${x.target}/${x.project}: waiting (no memories yet)${pullCounts(x.pull) ? `; ${pullCounts(x.pull)}` : ""}` : x.ok === true
+    ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)${pullCounts(x.pull) ? `, ${pullCounts(x.pull)}` : ""}`
     : `${x.target}/${x.project}: FAILED${x.pending_remirror ? " (remirror pending)" : ""} — ${clean(x.error) || "unknown error"}`);
   const prefix = r.code === 0 ? "Sync ok" : r.code === 3 ? "Sync refused (safety check)" : "Sync finished with failures";
   ctx.ui.notify(`${prefix}\n${lines.join("\n")}`, r.code === 0 ? "info" : "error");
