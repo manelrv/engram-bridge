@@ -710,8 +710,16 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
             x = _seg(scr, y, x + 2, g["pull"], th.attr("ok"))
         _seg(scr, y, x, "  " + row.server, th.attr("muted"))
         return
-    x = _seg(scr, y, x + 2, clean(row.project).ljust(name_width), th.attr(mark if selected else "text"))
+    name = clean(row.project).ljust(name_width)
     run = row.run
+    pull = (run or {}).get("pull")
+    counts = "%s %d new, %d upd" % (g["pulled"], pull["imported"], pull["updated"]) \
+        if row.pull and run and run["ok"] and isinstance(pull, dict) else ""  # display only: the last pull's counts
+    if counts:  # the project name yields first: the pulled counts must stay visible whenever they fit
+        when = short_time(run["time"])
+        reserved = x + 2 + 2 + 10 + (22 if run["pending_remirror"] else 0) + 2 + len(counts) + 1 + len(when)
+        name = _fit(name.rstrip(), max(8, w - 1 - reserved), g["more"])
+    x = _seg(scr, y, x + 2, name, th.attr(mark if selected else "text"))
     if not run:
         _seg(scr, y, x + 2, "never run", th.attr("idle"))
         return
@@ -734,11 +742,13 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
     else:
         detail, role = clean(last_line(run["error"]) or "unknown error"), "fail"
     room = end - x - 2
-    pull = run.get("pull")
-    if row.pull and run["ok"] and isinstance(pull, dict):  # display only: counts of the last pull into the main store
-        tail = ", %s %d new, %d upd" % (g["pulled"], pull["imported"], pull["updated"])
-        if len(tail) <= room:  # the pulled counts are kept whole: the rest of the text gives way first
-            detail = _fit(detail, room - len(tail), g["more"]) + tail
+    if counts:
+        if len(detail) + 2 + len(counts) <= room:
+            detail += ", " + counts
+        elif room - 2 - len(counts) >= len(g["more"]) + 4:  # the detail is cut to make room, with its ellipsis
+            detail = _fit(detail, room - 2 - len(counts), g["more"]) + ", " + counts
+        elif len(counts) <= room:  # no room for a useful detail: the counts alone, without a separator
+            detail = counts
     _seg(scr, y, x, _fit(detail, room, g["more"]), th.attr(role))
 
 

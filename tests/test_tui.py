@@ -852,6 +852,18 @@ class Look(ModelBase):
                 row = self.frame(look, rows=24, cols=80, model=model).lines()[3]
                 self.assertIn(expected, row)
 
+    def test_compact_ascii_keeps_pull_counts_for_a_45_character_project(self):
+        run = dict(self.PROJECTS[0]["last_run"], pull=self.PULLED)
+        model = self.pull_model([{"name": "customer-portal-infrastructure-terraform-live", "last_run": run}])
+        look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        row = self.frame(look, rows=24, cols=80, model=model).lines()[3]
+        self.assertIn("pulled 2 new, 1 upd", row)
+        urow = self.frame(self.uni(), rows=24, cols=80, model=model).lines()[3]
+        self.assertIn("⇣ 2 new, 1 upd", urow)
+        for r in (row, urow):
+            self.assertNotRegex(r, r"ok +,")  # no leading separator
+            self.assertNotRegex(r, r"(\.\.\.|…),")  # no separator after a cut
+
     def test_a_last_run_without_pull_is_drawn_as_before(self):
         self.assertRegex(self.frame(self.uni(), model=self.pull_model()).lines()[3], r"✓ ok +3 new, 1 upd, 9 skip +12-03")
 
