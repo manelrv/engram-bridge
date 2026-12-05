@@ -113,6 +113,27 @@ class Panel(ModelBase):
             self.assertNotIn("\x1b", r.text)
 
 
+class PullModel(ModelBase):
+    def test_pull_targets_are_marked_from_the_list_data_and_others_are_not(self):
+        ta = self.target("alpha", "tA", ["a"])
+        ta["pull"] = True
+        self.write_config([ta, self.target("beta", "tB", ["b"])])
+        self.m.refresh()
+        self.assertEqual([(t["name"], t["pull"]) for t in self.m.targets], [("alpha", True), ("beta", False)])
+        self.assertEqual([(r.target, r.pull) for r in self.m.rows() if r.kind == "target"],
+                         [("alpha", True), ("beta", False)])
+
+    def test_the_pulled_counts_reach_the_model_from_a_real_run(self):
+        ta = self.target("alpha", "tA", ["a"])
+        ta["pull"] = True
+        self.write_config([ta])
+        self.set("src import", "2 imported, 1 updated, 3 skipped\n")
+        self.assertEqual(self.cli("run")[0], 0)
+        self.m.refresh()
+        self.assertEqual(self.m.targets[0]["projects"][0]["last_run"]["pull"],
+                         {"imported": 2, "updated": 1, "skipped": 3})
+
+
 class Waiting(ModelBase):
     def test_a_waiting_project_is_listed_as_waiting_not_failed(self):
         self.set("src export@a", "engram: unknown project: {project}\n", rc=1)
@@ -121,6 +142,22 @@ class Waiting(ModelBase):
         text = self.m.rows()[1].text
         self.assertRegex(text, r"^  a  waiting: no memories yet  \d{4}-")
         self.assertNotIn("failed", text)
+
+    def test_a_failed_waiting_pull_is_failed_in_rows_stats_banner_and_sync_status(self):
+        ta = self.target("alpha", "tA", ["a"])
+        ta["pull"] = True
+        self.write_config([ta])
+        self.set("src export@a", "engram: unknown project: {project}\n", rc=1)
+        self.set("src import", "locked", rc=1)
+        self.assertEqual(self.cli("run")[0], 1)
+        self.m.refresh()
+        self.assertRegex(self.m.rows()[1].text, r"^  a  failed: pull: engram import exited 1: locked  \d{4}-")
+        stats = tui.stats_of(self.m)
+        self.assertEqual((stats.ok, stats.failed, stats.waiting), (0, 1, 0))
+        self.assertEqual(tui.sync_parts(stats, None), [("SYNC: 1 FAILED", "fail")])
+        self.assertTrue(tui.degraded(stats, None))
+        ok, msg = self.m.sync("alpha", "a")
+        self.assertEqual((ok, msg), (False, "alpha/a: FAILED: pull: engram import exited 1: locked"))
 
     def test_sync_reports_waiting_without_failing(self):
         self.set("src export@a", "engram: unknown project: {project}\n", rc=1)
@@ -774,6 +811,49 @@ class Look(ModelBase):
         self.assertTrue(scr.lines()[1].rstrip(" ║").endswith("SYNC: OK 1/2  1 WAITING"), scr.lines()[1])
         failed = tui.stats_of(self.model_of([self.PROJECTS[1], self.WAITING]))
         self.assertEqual(tui.sync_parts(failed, None), [("SYNC: 1 FAILED", "fail"), ("1 WAITING", "idle")])
+
+    PULLED = {"imported": 2, "updated": 1, "skipped": 5}
+
+    def pull_model(self, projects=None):
+        m = self.model()
+        m.targets[0]["pull"] = True
+        if projects:
+            m.targets[0]["projects"] = projects
+        return m
+
+    def test_a_pull_target_heading_shows_the_pull_marker_in_unicode_and_ascii(self):
+        look = self.uni(fake_curses(256))
+        scr = self.frame(look, model=self.pull_model())
+        self.assertRegex(scr.lines()[2], r"^ ?▸ alpha  ⇣ pull  https://a\.example")
+        self.assertEqual(scr.attr_of("⇣ pull"), look.theme.attr("ok"))
+        ascii_look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        self.assertRegex(self.frame(ascii_look, model=self.pull_model()).lines()[2], r"alpha  pull  https://a\.example")
+        self.assertNotIn("pull", self.frame(look).lines()[2])  # a non-pull target is drawn as before
+        small = self.frame(look, rows=24, cols=80, model=self.pull_model()).lines()
+        self.assertRegex(small[2], r"alpha  ⇣ pull  https://a\.example")
+        self.assertEqual(len(small), 24)
+
+    def test_the_last_run_text_appends_the_pulled_counts(self):
+        run = dict(self.PROJECTS[0]["last_run"], pull=self.PULLED)
+        waiting = dict(self.WAITING["last_run"], pull=self.PULLED)
+        m = self.pull_model([{"name": "ok-one", "last_run": run}, {"name": "young", "last_run": waiting}])
+        lines = self.frame(self.uni(), model=m).lines()
+        self.assertRegex(lines[3], r"^    ok-one  ✓ ok +3 new, 1 upd, 9 skip, ⇣ 2 new, 1 upd +12-03 09:41$")
+        self.assertRegex(lines[4], r"^    young +… waiting +no memories yet, ⇣ 2 new, 1 upd +12-03 09:41$")
+        ascii_look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        self.assertRegex(self.frame(ascii_look, model=m).lines()[3], r"3 new, 1 upd, 9 skip, pulled 2 new, 1 upd")
+
+    def test_compact_pull_counts_visible_for_a_long_project_name(self):
+        run = dict(self.PROJECTS[0]["last_run"], pull=self.PULLED)
+        model = self.pull_model([{"name": "personal-research-notes", "last_run": run}])
+        ascii_look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
+        for look, expected in ((self.uni(), "⇣ 2 new, 1 upd"), (ascii_look, "pulled 2 new, 1 upd")):
+            with self.subTest(expected=expected):
+                row = self.frame(look, rows=24, cols=80, model=model).lines()[3]
+                self.assertIn(expected, row)
+
+    def test_a_last_run_without_pull_is_drawn_as_before(self):
+        self.assertRegex(self.frame(self.uni(), model=self.pull_model()).lines()[3], r"✓ ok +3 new, 1 upd, 9 skip +12-03")
 
     def test_a_waiting_row_says_so_without_the_failure_glyph(self):
         look = self.uni(fake_curses(256))

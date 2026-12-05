@@ -152,7 +152,8 @@ class PullRun(PullBase):
         self.assertEqual(out, "alpha/a: 3 imported, 0 updated, 1 skipped, pulled 2 new, 1 upd\n")
         self.assertEqual(self.seq(), [("tA", "cloud status"), ("src", "cloud status"), ("src", "export"),
                                       ("tA", "cloud status"), ("tA", "import"), ("tA", "cloud status"),
-                                      ("tA", "sync"), ("tA", "export"), ("src", "cloud status"), ("src", "import")])
+                                      ("tA", "sync"), ("tA", "cloud status"), ("tA", "sync"), ("tA", "export"),
+                                      ("src", "cloud status"), ("src", "import")])
         exp, imp = self.log()[-3], self.log()[-1]
         self.assertEqual(exp["argv"][:1] + exp["argv"][2:], ["export", "--project", "a"])
         self.assertEqual(imp["argv"], ["import", exp["argv"][1]])
@@ -192,12 +193,35 @@ class PullRun(PullBase):
         self.assertEqual((rc, err), (0, ""))
         self.assertEqual(out, "alpha/a: waiting: no memories yet in the main store; pulled 2 new, 1 upd\n")
         self.assertEqual(self.seq(), [("tA", "cloud status"), ("src", "cloud status"), ("src", "export"),
-                                      ("tA", "cloud status"), ("tA", "sync"), ("tA", "export"), ("src", "cloud status"), ("src", "import")])
-        sync = self.calls("tA")[-2]
-        self.assertEqual((sync["argv"], sync["token"]), (["sync", "--cloud", "--project", "a"], "env-token-A"))
+                                      ("tA", "cloud status"), ("tA", "sync"), ("tA", "cloud status"), ("tA", "sync"),
+                                      ("tA", "export"), ("src", "cloud status"), ("src", "import")])
+        push, pull = [r for r in self.calls("tA") if r["argv"][0] == "sync"]
+        self.assertEqual((push["argv"], push["token"]), (["sync", "--cloud", "--project", "a"], "env-token-A"))
+        self.assertEqual((pull["argv"], pull["token"]), (["sync", "--cloud", "--import", "--project", "a"], "env-token-A"))
         rc, doc, _ = self.cli_json("run", "--target", "alpha")
         r = doc["results"][0]
         self.assertEqual((r["ok"], r["waiting"], r["pull"]), (True, True, {"imported": 2, "updated": 1, "skipped": 3}))
+
+    def test_the_cloud_download_is_a_target_call_with_the_token_after_a_server_check(self):
+        rc, _, err = self.cli("run", "--target", "alpha")
+        self.assertEqual((rc, err), (0, ""))
+        log = [r for r in self.log() if r["kind"] != "none"]
+        i = next(n for n, r in enumerate(log) if r["argv"] == ["sync", "--cloud", "--import", "--project", "a"])
+        self.assertEqual((log[i]["kind"], log[i]["token"], log[i]["data_dir"]), ("tA", "env-token-A", self.stores["tA"]))
+        self.assertEqual((log[i - 1]["kind"], log[i - 1]["argv"][:2], log[i - 1]["token"]), ("tA", ["cloud", "status"], None))
+        self.assertEqual(log[i + 1]["argv"][0], "export")  # the target export reads what the download brought
+        self.assertEqual(log[i + 1]["kind"], "tA")
+        self.assertEqual([r["kind"] for r in self.log() if r["argv"][:3] == ["sync", "--cloud", "--import"]], ["tA"])
+        for r in self.log():
+            if r["kind"] == "src":
+                self.assertIsNone(r["token"])
+                self.assertNotEqual(r["argv"][0], "sync")
+        for k in (h for h in HOSTILE if h != "ENGRAM_CLOUD_TOKEN"):  # the token is the one the target call sets itself
+            self.assertNotIn(k, log[i]["env_keys"])
+
+    def test_a_non_pull_target_never_runs_the_cloud_download(self):
+        self.cli("run", "--target", "beta")
+        self.assertEqual([r for r in self.log() if "--import" in r["argv"]], [])
 
     def test_waiting_project_with_nothing_in_the_cloud_yet(self):
         self.set("src export@a", UNKNOWN, rc=1)
@@ -293,6 +317,33 @@ class PullGuards(PullBase):
         self.assertEqual((rc, err), (0, ""))
         self.assertRegex(out, r"alpha/a: FAILED \(pull: engram import exited 1: locked\) at \S+\n")
 
+    def test_a_failed_waiting_result_never_carries_waiting(self):
+        for label, key, rc_ in (("pull import", "src import", 1), ("target sync", "tA sync", 1)):
+            with self.subTest(label):
+                self.set("src import", MAIN_IMPORT)
+                self.set("tA sync", "")
+                self.set("src export@a", UNKNOWN, rc=1)
+                self.set(key, "boom", rc=rc_)
+                rc, doc, _ = self.cli_json("run", "--project", "a")
+                r = doc["results"][0]
+                self.assertEqual((rc, r["ok"], "waiting" in r), (1, False, False))
+                self.assertNotIn("waiting", self.state()["targets"]["alpha"]["a"])
+                rc, out, err = self.cli("status")
+                self.assertEqual((rc, err), (0, ""))
+                self.assertRegex(out, r"alpha/a: FAILED \(\S.*\) at \S+\n")
+                self.assertNotIn("waiting", out.split("alpha/a:")[1].split("\n")[0])
+                rc, doc, _ = self.cli_json("status")
+                last = doc["targets"][0]["projects"][0]["last_run"]
+                self.assertEqual((last["ok"], "waiting" in last), (False, False))
+
+    def test_a_stale_state_with_waiting_and_failed_is_a_failure(self):
+        with open(os.path.join(self.cfgdir, "state.json"), "w") as f:
+            json.dump({"targets": {"alpha": {"a": {"time": "2026-12-05T10:00:00+01:00", "ok": False,
+                                                   "error": "pull: boom", "waiting": True}}}}, f)
+        rc, doc, _ = self.cli_json("status")
+        last = doc["targets"][0]["projects"][0]["last_run"]
+        self.assertEqual((last["ok"], "waiting" in last), (False, False))
+
     def test_status_omits_pull_as_soon_as_target_is_disabled(self):
         self.assertEqual(self.cli("run", "--project", "a")[0], 0)
         self.assertEqual(self.cli("target", "pull", "alpha", "off")[0], 0)
@@ -330,12 +381,14 @@ class PullGuards(PullBase):
 
     def test_pull_failures_fail_the_project_with_a_pull_prefix_and_retry(self):
         cases = {"target export fails": ("tA export", "boom", 1, "pull: engram export exited 1: boom"),
+                 "cloud download fails": ("tA sync --cloud --import", "boom", 1, "pull: engram sync exited 1: boom"),
                  "main import fails": ("src import", "locked", 1, "pull: engram import exited 1: locked"),
                  "unparseable import": ("src import", "weird\n", 0, "pull: cannot parse import output")}
         for label, (key, out, rc_, msg) in cases.items():
             with self.subTest(label):
                 self.set("src import", MAIN_IMPORT)
                 self.set("tA export", "")
+                self.set("tA sync --cloud --import", "")
                 self.set(key, out, rc=rc_)
                 rc, doc, err = self.cli_json("run", "--target", "alpha")
                 r = doc["results"][0]
@@ -350,6 +403,7 @@ class PullGuards(PullBase):
                 self.assertEqual({x["argv"][0] for x in self.log()} - {"cloud", "export", "import", "sync", "version"}, set())
                 self.set("src import", MAIN_IMPORT)
                 self.set("tA export", "")
+                self.set("tA sync --cloud --import", "")
                 rc, doc, _ = self.cli_json("run", "--target", "alpha")  # the next run retries on its own
                 self.assertEqual((rc, doc["results"][0]["ok"], doc["results"][0]["pull"]["imported"]), (0, True, 2))
                 self.assertNotIn("error", {k for k, v in self.state()["targets"]["alpha"]["a"].items() if v})

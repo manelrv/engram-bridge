@@ -66,7 +66,7 @@ def last_run(state, target, project, pull_target=False):
            "updated": entry.get("updated", 0), "skipped": entry.get("skipped", 0),
            "pending_remirror": bool(entry.get("pending_remirror")),
            "error": eg.redact(entry["error"])[:ERROR_LIMIT] if entry.get("error") else None}
-    if entry.get("waiting") is True:
+    if entry.get("waiting") is True and doc["ok"]:  # waiting is a success state: a failure is never "waiting"
         doc["waiting"] = True
     pull = entry.get("pull")  # shown only while the target still has pull on
     if pull_target and isinstance(pull, dict) and all(type(pull.get(k)) is int for k in PULL_KEYS):
@@ -183,14 +183,17 @@ def unknown_project(ex, p):
     return ex.returncode == 1 and ex.output in ("engram: unknown project: %s\n" % p, "engram: unknown project: %s" % p)
 
 
-def pull_project(eng, cfg, target, r, tmp):
-    """Pull-back (target opted in): export the project from the TARGET store and import it into the MAIN store with
-    `engram import` (idempotent by sync_id, last-writer-wins). The main store is never created and nothing else is
-    written to it; neither call carries a token. Any failure is reported as `pull: ...`."""
+def pull_project(eng, cfg, target, token, r, tmp):
+    """Pull-back (target opted in): download the project's cloud chunks into the TARGET store (`sync --cloud
+    --import`; plain `sync --cloud` only pushes), export it from the target store and import it into the MAIN store
+    with `engram import` (idempotent by sync_id, last-writer-wins). The main store is never created and nothing else
+    is written to it; only the download carries the target's token. Any failure is reported as `pull: ...`."""
     p = r.project
     try:
         if not source_initialized(cfg):
             raise BridgeError("the main store %s has no engram.db; refusing to create it" % cfg.source)
+        check_server(eng, target, token)
+        eng.run(target.store, ["sync", "--cloud", "--import", "--project", p], token)
         path = os.path.join(tmp, p + ".pull.json")
         try:
             eng.run(target.store, ["export", path, "--project", p])
@@ -221,7 +224,7 @@ def bridge_project(eng, cfg, target, token, r, tmp):
         if target.pull:  # a new machine gets the project from the cloud: sync it into the target store, then pull
             check_server(eng, target, token)
             eng.run(target.store, ["sync", "--cloud", "--project", p], token)
-            pull_project(eng, cfg, target, r, tmp)
+            pull_project(eng, cfg, target, token, r, tmp)
         return
     check_server(eng, target, token)
     out = eng.run(target.store, ["import", path], token)
@@ -236,7 +239,7 @@ def bridge_project(eng, cfg, target, token, r, tmp):
         r.pending_remirror = False
         r.remirrored = True
     if target.pull:
-        pull_project(eng, cfg, target, r, tmp)
+        pull_project(eng, cfg, target, token, r, tmp)
 
 
 def select(cfg, target=None, project=None):
@@ -276,6 +279,7 @@ def run(cfg, eng, target=None, project=None, dry_run=False):
                     r.ok, r.refused, r.error = False, True, str(ex)[:ERROR_LIMIT]
                 except BridgeError as ex:
                     r.ok, r.error = False, str(ex)[:ERROR_LIMIT]
+                r.waiting = r.waiting and r.ok  # waiting is reported only for a successful result
                 results.append(r)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

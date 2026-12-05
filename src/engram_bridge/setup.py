@@ -123,6 +123,12 @@ def _steps(config, out, done, line, yes, secret, running):
     done.append("target %s added (token stored in %s)" % (name, "the Keychain" if args.token_keychain
                                                           else "secret-tool" if args.token_secret_tool else "none"))
 
+    if yes("Also bring this target's cloud memories into this machine's main store?", False):
+        running[:] = ["while turning pull on for target %s" % name]
+        cli.cmd_target_pull(_ns(config, name=name, state="on"), out)  # the same path as `target pull NAME on`
+        running.clear()
+        done.append("pull on for target %s" % name)
+
     print("\n4. checks:")
     cli.cmd_doctor(_ns(config), out)
 

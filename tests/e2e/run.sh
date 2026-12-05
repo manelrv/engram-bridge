@@ -133,16 +133,17 @@ run_bridge() { local p=$1; shift; local out rc=0; out=$(bridge "$@" 2>"$LAB/stde
 titles() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(sorted("%s|%s" % (o["title"], o["content"]) for o in d["observations"] if not o.get("deleted_at"))))' "$1"; }
 # Data tables only, without pg_dump's random \restrict lines (the auth audit log legitimately records rejected requests).
 dump_db() { "${COMPOSE[@]}" exec -T "$1" pg_dump -U engram --data-only --inserts -t cloud_chunks -t cloud_mutations engram | grep -v '^\\' || true; }
-# pull_chunks DIR: download every chunk of project `side` from the personal cloud (Engram's documented HTTP sync API).
+# pull_chunks DIR [PROJECT [STORE]]: download every chunk of PROJECT (default `side`) from the personal cloud (Engram's
+# documented HTTP sync API) and import it into STORE (default: the verify store).
 pull_chunks() {
-  local dir=$1 id
+  local dir=$1 project=${2:-side} store=${3:-$VER} id
   mkdir -p "$dir"
   curl -fsS --cacert "$LAB/ca.crt" -H "Authorization: Bearer $E2E_PERSONAL_TOKEN" \
-    "https://127.0.0.1:$E2E_PERSONAL_PORT/sync/pull?project=side" >"$dir/manifest.json" || return 1
+    "https://127.0.0.1:$E2E_PERSONAL_PORT/sync/pull?project=$project" >"$dir/manifest.json" || return 1
   for id in $(python3 -I -c 'import json,sys; print(" ".join(c["id"] for c in json.load(open(sys.argv[1]))["chunks"]))' "$dir/manifest.json"); do
     curl -fsS --cacert "$LAB/ca.crt" -H "Authorization: Bearer $E2E_PERSONAL_TOKEN" \
-      "https://127.0.0.1:$E2E_PERSONAL_PORT/sync/pull/$id?project=side" >"$dir/$id.json" || return 1
-    eg "$VER" import "$dir/$id.json" >>"$dir/import.log" 2>&1 || return 1
+      "https://127.0.0.1:$E2E_PERSONAL_PORT/sync/pull/$id?project=$project" >"$dir/$id.json" || return 1
+    eg "$store" import "$dir/$id.json" >>"$dir/import.log" 2>&1 || return 1
   done
 }
 count_in() { dump_db "$1" | grep -c -- "$2" || true; }
@@ -234,6 +235,45 @@ run_bridge m run --json
 [ "$(count_in pg-company "$PULL_MARK")" = 0 ] && ok "company cloud never received the pulled memory" || bad "company cloud never received the pulled memory"
 run_bridge n target pull personal off --json
 { [ "$n_RC" = 0 ] && jpy 'd["ok"] is True' <<<"$n_OUT"; } && ok "target pull personal off: exit 0" || bad "target pull off" "rc=$n_RC out=$n_OUT"
+
+# 7c. new machine: the project exists only in the personal cloud (seeded from another, separate store and pushed with
+# `sync --cloud`); on fresh initialized main and target stores it is enrolled in the target store and a waiting `run`
+# on a pull target imports the cloud memory into the main store.
+NEW_MARK=MARK-NEW-$(openssl rand -hex 6)
+SEED=$LAB/stores/seed NEWMAIN=$LAB/stores/newmain NEWTGT=$LAB/stores/newtarget
+mkdir -p "$SEED" "$NEWMAIN" "$NEWTGT"
+for i in 1 2 3; do eg "$SEED" save "new note $i" "$NEW_MARK body $i" --project newbox --topic "newbox/$i" >/dev/null; done
+eg "$SEED" cloud config --server "$PERSONAL" >/dev/null
+egt "$SEED" "$E2E_PERSONAL_TOKEN" cloud enroll newbox >/dev/null
+egt "$SEED" "$E2E_PERSONAL_TOKEN" sync --cloud --project newbox >/dev/null
+[ "$(count_in pg-personal "$NEW_MARK")" -gt 0 ] && ok "new machine: newbox exists only in the personal cloud (seeded elsewhere)" || bad "seeding newbox into the personal cloud"
+eg "$NEWMAIN" save "other note" "unrelated body" --project other --topic other/1 >/dev/null # an initialized main store without newbox
+bridge_new() { sandbox env PYTHONPATH="$REPO_IN/src" ENGRAM_BRIDGE_ENGRAM_BIN="$ENGRAM" python3 -m engram_bridge.cli --config "$LAB/xdg/engram-bridge/new.json" "$@"; }
+run_new() { local p=$1; shift; local out rc=0; out=$(bridge_new "$@" 2>"$LAB/stderr.$p") || rc=$?; printf -v "${p}_OUT" '%s' "$out"; printf -v "${p}_RC" '%s' "$rc"; }
+bridge_new init --source "$NEWMAIN" >/dev/null
+run_new o target add newp --store "$NEWTGT" --server "$PERSONAL" --token-env E2E_PERSONAL_TOKEN --pull --json
+{ [ "$o_RC" = 0 ] && jpy 'd["ok"] is True' <<<"$o_OUT"; } && ok "new machine: target add --pull on a fresh target store" || bad "new machine target add" "rc=$o_RC out=$o_OUT stderr=$(cat "$LAB/stderr.o")"
+run_new q add newbox --target newp --json
+{ [ "$q_RC" = 0 ] && jpy 'd["ok"] is True' <<<"$q_OUT"; } && ok "new machine: add newbox enrolls the absent project in the target store" \
+  || bad "new machine add newbox" "rc=$q_RC out=$q_OUT stderr=$(cat "$LAB/stderr.q")"
+# Engram 3.7.2: plain `sync --cloud --project P` only pushes ("Nothing new to sync ... all memories already exported")
+# and leaves a store that never saw P without it; the download is `sync --cloud --import --project P`, which the
+# bridge runs first in the pull step of a pull target.
+egt "$NEWTGT" "$E2E_PERSONAL_TOKEN" sync --cloud --project newbox >/dev/null 2>&1
+{ listing=$(eg "$NEWTGT" projects list) && ! grep -q newbox <<<"$listing"; } && ok "new machine: plain sync --cloud does not download newbox (push only)" || bad "plain sync --cloud unexpectedly downloaded newbox"
+run_new r run --json
+{ [ "$r_RC" = 0 ] && jpy 'd["ok"] is True and d["results"][0]["waiting"] is True and d["results"][0]["pull"] == {"imported": 3, "updated": 0, "skipped": 0}' <<<"$r_OUT"; } \
+  && ok "new machine: waiting run on a pull target downloads the cloud memories and imports 3 into the main store" \
+  || bad "new machine waiting run" "rc=$r_RC out=$r_OUT stderr=$(cat "$LAB/stderr.r")"
+eg "$NEWMAIN" export "$LAB/newmain-newbox2.json" --project newbox >/dev/null
+{ [ "$(count_obs "$LAB/newmain-newbox2.json")" = 3 ] && grep -q "$NEW_MARK" "$LAB/newmain-newbox2.json"; } \
+  && ok "new machine: the main store holds the 3 cloud memories" || bad "main store content"
+run_new t run --json
+{ [ "$t_RC" = 0 ] && jpy 'd["ok"] is True and d["results"][0]["pull"] == {"imported": 0, "updated": 0, "skipped": 3}' <<<"$t_OUT"; } \
+  && ok "new machine: a second run does not re-import them (0 new, 3 skipped), and it is no longer waiting" \
+  || bad "new machine second run" "rc=$t_RC out=$t_OUT"
+jpy '"waiting" not in d["results"][0]' <<<"$t_OUT" && ok "new machine: the second run is not waiting" || bad "second run still waiting"
+[ "$(count_in pg-company "$NEW_MARK")" = 0 ] && ok "new machine: company cloud never received newbox" || bad "company cloud never received newbox"
 
 # 8. misconfigured token -> exit 3 and nothing pushed
 before=$(dump_db pg-personal | python3 -I -c 'import hashlib,sys; print(hashlib.md5(sys.stdin.buffer.read()).hexdigest())')
