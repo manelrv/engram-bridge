@@ -399,7 +399,7 @@ def cmd_run(args, out):
     for r in results:
         if args.dry_run:
             lines.append("%s/%s: would export (source) -> import -> sync --cloud (target)%s" % (
-                r.target, r.project, " -> export (target) -> import (main)" if cfg.target(r.target).pull else ""))
+                r.target, r.project, " -> sync --cloud --import (target) -> export (target) -> import (main)" if cfg.target(r.target).pull else ""))
         elif r.ok and r.waiting:
             lines.append("%s/%s: waiting: no memories yet in the main store%s" % (r.target, r.project, _pulled(r.pull, "; ")))
         elif r.ok:
