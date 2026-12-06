@@ -75,7 +75,7 @@ Requirements: Python 3.11+, the `engram` CLI 3.x from 3.7 on `PATH`, and a reach
 ```bash
 uv tool install git+https://github.com/manelrv/engram-bridge
 # or: pipx install git+https://github.com/manelrv/engram-bridge
-engram-bridge version     # engram-bridge 0.2.1 (supported Engram >=3.7,<4)
+engram-bridge version     # engram-bridge 0.2.2 (supported Engram >=3.7,<4)
 engram version            # must be inside that range
 ```
 
