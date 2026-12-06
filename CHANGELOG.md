@@ -2,6 +2,16 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/). The JSON/CLI contract has its own version (`contract`), see [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
+## Unreleased
+
+### Added
+
+- Releases are published to PyPI with Trusted Publishing (`.github/workflows/publish.yml`, no token): `uv tool install engram-bridge` (or `pipx install engram-bridge`) is now the primary install; the git URL stays as the "latest from main" alternative. PyPI metadata: project URLs, classifiers, sdist excludes, absolute README links and images.
+
+### Changed
+
+- The Gentle Shell not-installed hint and the README, guide and Gentle Shell README install texts show `uv tool install engram-bridge` first.
+
 ## 0.2.2 (2026-12-06)
 
 ### Changed

@@ -12,15 +12,24 @@ requires-python = ">=3.11"
 authors = [{ name = "manelrv" }]
 keywords = ["engram", "ai-agents", "memory", "sync"]
 classifiers = [
-  "Programming Language :: Python :: 3",
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
   "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
-  "Environment :: Console",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
 ]
 dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/manelrv/engram-bridge"
+Repository = "https://github.com/manelrv/engram-bridge"
+Issues = "https://github.com/manelrv/engram-bridge/issues"
+Changelog = "https://github.com/manelrv/engram-bridge/blob/main/CHANGELOG.md"
 
 [project.scripts]
 engram-bridge = "engram_bridge.cli:main"

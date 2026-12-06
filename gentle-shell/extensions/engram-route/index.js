@@ -6,7 +6,7 @@ import { runSetup } from "./setup.js";
 const QUERY_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 15 * 60_000;
 const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all] | tui | setup";
-const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install git+https://github.com/manelrv/engram-bridge (or pipx install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
+const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install engram-bridge (or pipx install engram-bridge; latest from main: uv tool install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
 // How many unrouted project names the session-start notice lists before an ellipsis.
 const UNROUTED_NAMES_SHOWN = 3;
 const SUBCOMMANDS = ["add", "remove", "sync", "tui", "setup"];

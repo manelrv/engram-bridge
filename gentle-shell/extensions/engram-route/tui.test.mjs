@@ -578,10 +578,8 @@ test("setup with the engine missing shows the real install command and engram-br
     await h.cmd.handler("setup", h.ctx);
     assert.equal(h.notes.length, 1);
     assert.match(h.notes[0].m, /^engram-bridge not installed \(put it on PATH or set ENGRAM_BRIDGE_BIN\)\./);
-    assert.match(h.notes[0].m, /uv tool install git\+https:\/\/github\.com\/manelrv\/engram-bridge/);
-    assert.match(h.notes[0].m, /pipx/);
+    assert.match(h.notes[0].m, /Install: uv tool install engram-bridge \(or pipx install engram-bridge; latest from main: uv tool install git\+https:\/\/github\.com\/manelrv\/engram-bridge\)/);
     assert.match(h.notes[0].m, /engram-bridge setup/);
-    assert.doesNotMatch(h.notes[0].m, /uv tool install engram-bridge/);
   } finally { process.env.PATH = savedPath; rmSync(empty, { recursive: true }); e.done(); }
 });
 

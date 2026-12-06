@@ -1,12 +1,14 @@
 # engram-bridge
 
+<!-- Links and images are absolute (main branch) on purpose: PyPI renders this README and cannot resolve relative paths. -->
+
 Route selected [Engram](https://github.com/Gentleman-Programming/engram) projects to a **second store and cloud**, from a single local Engram store.
 
 > **Unofficial.** engram-bridge is a community companion tool. It is not affiliated with, endorsed by, or supported by the Engram maintainers.
 
-![The engram-bridge terminal dashboard: a framed BRIDGE banner with the status BRIDGE DEGRADED, a stats card, the Targets list (personal with three projects, client-a with one failed project), the Actions menu and a Main cloud preview.](docs/images/dashboard-full.png)
+![The engram-bridge terminal dashboard: a framed BRIDGE banner with the status BRIDGE DEGRADED, a stats card, the Targets list (personal with three projects, client-a with one failed project), the Actions menu and a Main cloud preview.](https://raw.githubusercontent.com/manelrv/engram-bridge/main/docs/images/dashboard-full.png)
 
-**New here? Read the [usage guide](docs/guide.md)**: install, add a target, route projects, schedule, the terminal panel and troubleshooting, step by step.
+**New here? Read the [usage guide](https://github.com/manelrv/engram-bridge/blob/main/docs/guide.md)**: install, add a target, route projects, schedule, the terminal panel and troubleshooting, step by step.
 
 ## Why
 
@@ -29,20 +31,21 @@ Per listed project, `engram-bridge run` does:
 4. `sync --cloud --project` from the target store to the target cloud.
 5. If the import updated existing records, run `cloud upgrade remirror` (see [Limitations](#limitations)); retried on later runs until it succeeds.
 
-A project belongs to at most one target. Everything is driven by one JSON config file, `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json` (override with `--config PATH` or `$ENGRAM_BRIDGE_CONFIG`; reference in [`docs/guide.md`](docs/guide.md#configuration-reference)).
+A project belongs to at most one target. Everything is driven by one JSON config file, `${XDG_CONFIG_HOME:-~/.config}/engram-bridge/config.json` (override with `--config PATH` or `$ENGRAM_BRIDGE_CONFIG`; reference in [`docs/guide.md`](https://github.com/manelrv/engram-bridge/blob/main/docs/guide.md#configuration-reference)).
 
-In short, think of notebooks: your **main store** is one notebook that Engram can copy to **one** cloud (`engram cloud enroll`). The bridge reads that notebook and copies the projects you list into a **second notebook per target**, which it copies to that target's cloud. A project is routed to one place only: the main cloud or one target (a routing rule: copies already pushed are not recalled, and `remove` leaves data and enrollment in place). The [guide](docs/guide.md#1-the-notebook-model) explains it with a picture.
+In short, think of notebooks: your **main store** is one notebook that Engram can copy to **one** cloud (`engram cloud enroll`). The bridge reads that notebook and copies the projects you list into a **second notebook per target**, which it copies to that target's cloud. A project is routed to one place only: the main cloud or one target (a routing rule: copies already pushed are not recalled, and `remove` leaves data and enrollment in place). The [guide](https://github.com/manelrv/engram-bridge/blob/main/docs/guide.md#1-the-notebook-model) explains it with a picture.
 
 ## Quick start
 
-Step-by-step version with expected output, scheduling and troubleshooting: **[usage guide](docs/guide.md)**.
+Step-by-step version with expected output, scheduling and troubleshooting: **[usage guide](https://github.com/manelrv/engram-bridge/blob/main/docs/guide.md)**.
 
 Requirements: Python 3.11+, the `engram` CLI 3.x from 3.7 (no prereleases) on `PATH`, a reachable Engram cloud server for each target.
 
 ```bash
 # 1. install
-uv tool install git+https://github.com/manelrv/engram-bridge
-#    or: pipx install git+https://github.com/manelrv/engram-bridge
+uv tool install engram-bridge
+#    or: pipx install engram-bridge
+#    latest from main: uv tool install git+https://github.com/manelrv/engram-bridge
 
 # 2. guided setup (interactive terminal)
 engram-bridge setup
@@ -105,11 +108,11 @@ engram-bridge install-schedule                         # launchd (macOS) / syste
 
 Projects in no cloud: `status` (text and `--json`) and the dashboard warn about main-store projects that are not enrolled in Engram's own cloud, not routed to any target and not declared local on purpose (`! 2 projects in no cloud: foo, bar`, with the `add` and `keep-local` commands to fix it). `engram-bridge keep-local PROJECT...` declares projects that stay local (`--remove` undoes it; the Gentle Shell package shows the same warning when a session starts). It never routes anything by itself.
 
-Other commands: `list`, `keep-local PROJECT... [--remove]`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--config PATH`, and every command except `setup` and `tui` accepts `--json` (`setup` and `tui` are for humans: with `--json`, or without a TTY, they are a usage error; `--config PATH` works). Full reference: [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Other commands: `list`, `keep-local PROJECT... [--remove]`, `status`, `remove PROJECT`, `project [--cwd DIR]`, `log [--lines N]` (redacted tail of the scheduled-run log), `source` (read-only list of the main store's projects and which are enrolled in Engram's own cloud: managed by Engram with `engram cloud enroll`, not by engram-bridge), `target remove NAME`, `uninstall-schedule`, `tui`, `version`. Every command accepts `--config PATH`, and every command except `setup` and `tui` accepts `--json` (`setup` and `tui` are for humans: with `--json`, or without a TTY, they are a usage error; `--config PATH` works). Full reference: [`docs/CONTRACT.md`](https://github.com/manelrv/engram-bridge/blob/main/docs/CONTRACT.md).
 
 ## Terminal panel
 
-![The dashboard on an 80x24 terminal: a one-line header with the sync status, the Targets list with the personal target and its projects, the Actions menu and a one-line Main cloud summary.](docs/images/dashboard-compact.png)
+![The dashboard on an 80x24 terminal: a one-line header with the sync status, the Targets list with the personal target and its projects, the Actions menu and a one-line Main cloud summary.](https://raw.githubusercontent.com/manelrv/engram-bridge/main/docs/images/dashboard-compact.png)
 
 `engram-bridge tui` opens an interactive panel (Python's standard `curses`; macOS and Linux, no extra dependency). It needs a real terminal: without a TTY, or with `--json`, it is a usage error (exit `2`). It lists targets, their projects and each project's last run (ok / FAILED, time, new/updated/skipped, pending remirror, error), and every action goes through the same commands and guards as the command line:
 
@@ -146,11 +149,11 @@ A Gentle Shell (Pi) package adds `/engram-route` (list, add, remove, sync, an in
 gentle-shell install git:github.com/manelrv/engram-bridge
 ```
 
-Details: [`gentle-shell/README.md`](gentle-shell/README.md).
+Details: [`gentle-shell/README.md`](https://github.com/manelrv/engram-bridge/blob/main/gentle-shell/README.md).
 
 ## Safety guards
 
-These invariants are enforced in code and covered by tests (see [`SECURITY.md`](SECURITY.md)):
+These invariants are enforced in code and covered by tests (see [`SECURITY.md`](https://github.com/manelrv/engram-bridge/blob/main/SECURITY.md)):
 
 - Every `engram` call gets a sanitized environment:
   - every inherited `ENGRAM_*` variable and every configured token variable is removed;
@@ -181,7 +184,7 @@ Guards: only projects routed to that target are pulled, and only from their owne
 
 ## Limitations
 
-- **One direction by default.** Main store → target cloud. Unless you turn on pull-back for a target (`engram-bridge target pull NAME on`, see [Pull-back](#pull-back-opt-in-writes-the-main-store)), the bridge never writes your main store, so memories another machine pushed to the target cloud are not brought back to this machine's agents. See [the same project on several machines](docs/guide.md#the-same-project-on-several-machines).
+- **One direction by default.** Main store → target cloud. Unless you turn on pull-back for a target (`engram-bridge target pull NAME on`, see [Pull-back](#pull-back-opt-in-writes-the-main-store)), the bridge never writes your main store, so memories another machine pushed to the target cloud are not brought back to this machine's agents. See [the same project on several machines](https://github.com/manelrv/engram-bridge/blob/main/docs/guide.md#the-same-project-on-several-machines).
 - **Deletes are not propagated.** Hard-deleted observations and deleted prompts are not removed from the target. `remove` never deletes data either.
 - **Revision history is not propagated.** Only current records travel through export/import.
 - **Updates cost a full re-push.** When an import updates existing records, `remirror` re-pushes a full project chunk to the target cloud.
@@ -192,11 +195,11 @@ Guards: only projects routed to that target are pulled, and only from their owne
 
 | Component | Supported |
 |---|---|
-| OS | macOS (launchd, Keychain), Linux (systemd user timer, `secret-tool`). Windows is not supported natively (it needs `curses`, launchd/systemd and the Keychain / Secret Service); use WSL (Ubuntu), where the Linux path works, see the [guide](docs/guide.md#troubleshooting). |
+| OS | macOS (launchd, Keychain), Linux (systemd user timer, `secret-tool`). Windows is not supported natively (it needs `curses`, launchd/systemd and the Keychain / Secret Service); use WSL (Ubuntu), where the Linux path works, see the [guide](https://github.com/manelrv/engram-bridge/blob/main/docs/guide.md#troubleshooting). |
 | Python | 3.11, 3.12, 3.13 (standard library only) |
 | Engram CLI and server | 3.x from 3.7 (`>=3.7,<4`), no prereleases |
 | Gentle Shell package | Node >= 22 for its tests only |
 
 ## Contributing and license
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md). Changes: [`CHANGELOG.md`](CHANGELOG.md). Licensed under the [MIT License](LICENSE).
+See [`CONTRIBUTING.md`](https://github.com/manelrv/engram-bridge/blob/main/CONTRIBUTING.md) and [`SECURITY.md`](https://github.com/manelrv/engram-bridge/blob/main/SECURITY.md). Changes: [`CHANGELOG.md`](https://github.com/manelrv/engram-bridge/blob/main/CHANGELOG.md). Licensed under the [MIT License](https://github.com/manelrv/engram-bridge/blob/main/LICENSE).
