@@ -149,7 +149,7 @@ class PullRun(PullBase):
     def test_sequence_text_json_and_state(self):
         rc, out, err = self.cli("run", "--target", "alpha")
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out, "alpha/a: 3 imported, 0 updated, 1 skipped, pulled 2 new, 1 upd\n")
+        self.assertEqual(out, "alpha/a: 3 imported, 0 updated, 1 already present, pulled 2 new, 1 upd, 3 already present\n")
         self.assertEqual(self.seq(), [("tA", "cloud status"), ("src", "cloud status"), ("src", "export"),
                                       ("tA", "cloud status"), ("tA", "import"), ("tA", "cloud status"),
                                       ("tA", "sync"), ("tA", "cloud status"), ("tA", "sync"), ("tA", "export"),
@@ -169,14 +169,14 @@ class PullRun(PullBase):
         self.assertEqual(lr["pull"], {"imported": 2, "updated": 1, "skipped": 3})
         self.assertNotIn("pull", doc["targets"][1]["projects"][0]["last_run"] or {})
         rc, out, _ = self.cli("status")
-        self.assertRegex(out, r"alpha/a: ok at \S+ \[pulled 2 new, 1 upd\]\n")
+        self.assertRegex(out, r"alpha/a: ok at \S+ \[pulled 2 new, 1 upd, 3 already present\]\n")
         self.assertRegex(out, r"beta/b: never run\n")
 
     def test_status_after_a_waiting_pull_run(self):
         self.set("src export@a", UNKNOWN, rc=1)
         self.cli("run", "--target", "alpha")
         rc, out, _ = self.cli("status")
-        self.assertRegex(out, r"alpha/a: waiting: no memories yet at \S+ \[pulled 2 new, 1 upd\]\n")
+        self.assertRegex(out, r"alpha/a: waiting: no memories yet at \S+ \[pulled 2 new, 1 upd, 3 already present\]\n")
 
     def test_status_ignores_a_malformed_pull_in_state(self):
         self.cli("run", "--target", "alpha")
@@ -191,7 +191,7 @@ class PullRun(PullBase):
         self.set("src export@a", UNKNOWN, rc=1)
         rc, out, err = self.cli("run", "--target", "alpha")
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out, "alpha/a: waiting: no memories yet in the main store; pulled 2 new, 1 upd\n")
+        self.assertEqual(out, "alpha/a: waiting: no memories yet in the main store; pulled 2 new, 1 upd, 3 already present\n")
         self.assertEqual(self.seq(), [("tA", "cloud status"), ("src", "cloud status"), ("src", "export"),
                                       ("tA", "cloud status"), ("tA", "sync"), ("tA", "cloud status"), ("tA", "sync"),
                                       ("tA", "export"), ("src", "cloud status"), ("src", "import")])
@@ -433,7 +433,7 @@ class NonPullTargetsUnchanged(PullBase):
     def test_non_pull_output_and_calls_are_exactly_as_before(self):
         self.write_config()
         rc, out, err = self.cli("run", "--target", "beta")
-        self.assertEqual((rc, err, out), (0, "", "beta/b: 3 imported, 0 updated, 1 skipped\n"))
+        self.assertEqual((rc, err, out), (0, "", "beta/b: 3 imported, 0 updated, 1 already present\n"))
         self.assertEqual(self.seq(), [("tB", "cloud status"), ("src", "cloud status"), ("src", "export"),
                                       ("tB", "cloud status"), ("tB", "import"), ("tB", "cloud status"),
                                       ("tB", "sync")])

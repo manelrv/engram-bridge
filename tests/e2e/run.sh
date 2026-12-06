@@ -270,7 +270,7 @@ eg "$NEWMAIN" export "$LAB/newmain-newbox2.json" --project newbox >/dev/null
   && ok "new machine: the main store holds the 3 cloud memories" || bad "main store content"
 run_new t run --json
 { [ "$t_RC" = 0 ] && jpy 'd["ok"] is True and d["results"][0]["pull"] == {"imported": 0, "updated": 0, "skipped": 3}' <<<"$t_OUT"; } \
-  && ok "new machine: a second run does not re-import them (0 new, 3 skipped), and it is no longer waiting" \
+  && ok "new machine: a second run does not re-import them (0 new, 3 already present), and it is no longer waiting" \
   || bad "new machine second run" "rc=$t_RC out=$t_OUT"
 jpy '"waiting" not in d["results"][0]' <<<"$t_OUT" && ok "new machine: the second run is not waiting" || bad "second run still waiting"
 [ "$(count_in pg-company "$NEW_MARK")" = 0 ] && ok "new machine: company cloud never received newbox" || bad "company cloud never received newbox"

@@ -109,7 +109,7 @@ class Waiting(Base):
         self.assertEqual(set(self.state()["targets"]["alpha"]["a"]),
                          {"time", "ok", "imported", "updated", "skipped", "pending_remirror", "error"})
         rc, out, _ = self.cli("run")
-        self.assertEqual(out, "alpha/a: 3 imported, 0 updated, 1 skipped\nbeta/b: 3 imported, 0 updated, 1 skipped\n")
+        self.assertEqual(out, "alpha/a: 3 imported, 0 updated, 1 already present\nbeta/b: 3 imported, 0 updated, 1 already present\n")
         self.set("src export@a", "boom", rc=1)
         rc, doc, _ = self.cli_json("run", "--target", "alpha")
         self.assertEqual(rc, 1)

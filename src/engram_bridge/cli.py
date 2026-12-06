@@ -378,7 +378,7 @@ def cmd_remove(args, out):
 
 def _pulled(pull, sep):
     """The pulled counts for a run line or status, empty when the pull step did not run."""
-    return "%spulled %d new, %d upd" % (sep, pull["imported"], pull["updated"]) if pull else ""
+    return "%spulled %d new, %d upd, %d already present" % (sep, pull["imported"], pull["updated"], pull["skipped"]) if pull else ""
 
 
 def cmd_run(args, out):
@@ -403,7 +403,7 @@ def cmd_run(args, out):
         elif r.ok and r.waiting:
             lines.append("%s/%s: waiting: no memories yet in the main store%s" % (r.target, r.project, _pulled(r.pull, "; ")))
         elif r.ok:
-            lines.append("%s/%s: %d imported, %d updated, %d skipped%s" % (r.target, r.project, r.imported, r.updated,
+            lines.append("%s/%s: %d imported, %d updated, %d already present%s" % (r.target, r.project, r.imported, r.updated,
                                                                            r.skipped, _pulled(r.pull, ", ")))
     out.emit(doc, "\n".join(lines))
     if not out.json:

@@ -270,7 +270,7 @@ class Model:
         if not r:
             return "never run"
         what = "waiting: no memories yet" if r.get("waiting") else \
-            "ok, %d new, %d upd, %d skip" % (r["imported"], r["updated"], r["skipped"]) if r["ok"] else \
+            "ok, %d new, %d upd, %d present" % (r["imported"], r["updated"], r["skipped"]) if r["ok"] else \
             "failed: %s" % (last_line(r["error"]) or "unknown error")
         return clean("%s  %s%s" % (what, r["time"], "  [remirror pending]" if r["pending_remirror"] else ""))
 
@@ -296,7 +296,7 @@ class Model:
         for r in (doc or {}).get("results", []):
             name = "%s/%s" % (r["target"], r["project"])
             lines.append("%s: %s" % (name, "waiting (no memories yet)" if r.get("waiting") else
-                                     "ok (%d new, %d upd, %d skip)" % (r["imported"], r["updated"], r["skipped"])
+                                     "ok (%d new, %d upd, %d present)" % (r["imported"], r["updated"], r["skipped"])
                                      if r["ok"] else "%s: %s" % ("REFUSED" if rc == 3 else "FAILED", last_line(r["error"]))))
         text = clean("; ".join(lines)) or err
         self.refresh()
@@ -713,7 +713,7 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
     name = clean(row.project).ljust(name_width)
     run = row.run
     pull = (run or {}).get("pull")
-    counts = "%s %d new, %d upd" % (g["pulled"], pull["imported"], pull["updated"]) \
+    counts = "%s %d new, %d upd, %d present" % (g["pulled"], pull["imported"], pull["updated"], pull["skipped"]) \
         if row.pull and run and run["ok"] and isinstance(pull, dict) else ""  # display only: the last pull's counts
     if counts:  # the project name yields first: the pulled counts must stay visible whenever they fit
         when = short_time(run["time"])
@@ -738,7 +738,7 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
     if waiting:
         detail, role = "no memories yet", "muted"
     elif run["ok"]:
-        detail, role = "%d new, %d upd, %d skip" % (run["imported"], run["updated"], run["skipped"]), "muted"
+        detail, role = "%d new, %d upd, %d present" % (run["imported"], run["updated"], run["skipped"]), "muted"
     else:
         detail, role = clean(last_line(run["error"]) or "unknown error"), "fail"
     room = end - x - 2

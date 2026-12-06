@@ -117,7 +117,7 @@ Every JSON document has `"contract": 1`.
 
 `last_run` is `null` when the project never ran. It has the optional boolean `waiting`, present (and `true`) only when the last run found the project without memories in the main store (see `run`).
 
-`last_run` also has the optional `pull` object `{"imported": n, "updated": n, "skipped": n}` (see *Pull-back*); status text appends ` [pulled N new, M upd]`.
+`last_run` also has the optional `pull` object `{"imported": n, "updated": n, "skipped": n}` (see *Pull-back*); status text appends ` [pulled N new, M upd, K already present]`.
 
 `run`:
 ```json
@@ -139,7 +139,7 @@ A target with `"pull": true` (default `false`; set with `target pull NAME on` or
 
 Guards: only projects routed to the target, pulled only from their owner target; the source-cloud enrollment refusal (exit `3`) runs first, is checked again immediately before the import (the sync can be long), and blocks the pull; the main store is written only by `engram import` (sanitized environment, `ENGRAM_DATA_DIR` = main store, no token) and is never created: Engram reports a store without `engram.db` as `Project enrollment: unavailable`, which the enrollment guard refuses as before (exit `3`, nothing imported), and the pull step checks `engram.db` again as defense in depth; a pull failure (including `engram: unknown project` from the target store of a project that is not waiting) marks that project failed with an `error` starting `pull: ` (exit `1`) and the next run retries (no state is kept for it); the bridge never deletes anything and rolls nothing back; a pull reported as failed after the import already ran (for example an unparseable import summary) may already have imported memories, which is safe because Engram's import is idempotent. A result carries `waiting` only when it succeeded: a failed pull, sync or server check of a waiting project is `ok: false` without `waiting`.
 
-The result gains the optional `"pull": {"imported": n, "updated": n, "skipped": n}`, only for pull targets and only when the pull step ran (the state's `last_run` gets the same field); other results are unchanged. Text: `NAME/P: 3 imported, 0 updated, 1 skipped, pulled 2 new, 1 upd`, or `NAME/P: waiting: no memories yet in the main store; pulled 2 new, 1 upd`. Additive, contract stays `1`.
+The result gains the optional `"pull": {"imported": n, "updated": n, "skipped": n}`, only for pull targets and only when the pull step ran (the state's `last_run` gets the same field); other results are unchanged. Text: `NAME/P: 3 imported, 0 updated, 1 already present, pulled 2 new, 1 upd, 3 already present`, or `NAME/P: waiting: no memories yet in the main store; pulled 2 new, 1 upd, 3 already present`. Additive, contract stays `1`.
 
 `add` (when the main store lacks the project): `{"contract": 1, "ok": true, "warning": "my-side-project has no memories in the main store yet; engram-bridge will copy it once it has some"}`; `warning` is absent otherwise.
 
