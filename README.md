@@ -1,5 +1,7 @@
 # engram-bridge
 
+<!-- Links and images are absolute (main branch) on purpose: PyPI renders this README and cannot resolve relative paths. -->
+
 Route selected [Engram](https://github.com/Gentleman-Programming/engram) projects to a **second store and cloud**, from a single local Engram store.
 
 > **Unofficial.** engram-bridge is a community companion tool. It is not affiliated with, endorsed by, or supported by the Engram maintainers.
