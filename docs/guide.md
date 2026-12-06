@@ -64,7 +64,7 @@ engram-bridge target pull personal on     # or: target add personal ... --pull
 engram-bridge target pull personal off
 ```
 
-`target pull` only edits the config (no `engram` call, no token); asking for the state the target is already in writes nothing. With pull on, for each routed project `run` does: push as usual (main export → target import → target `sync --cloud`), then download the project's cloud chunks into the target store (`sync --cloud --import --project P`, same token and server check), `export` it from the target store and `engram import` it into the main store. Counts appear in `run` (`pulled N new, M upd`), `status` and the JSON `pull` object.
+`target pull` only edits the config (no `engram` call, no token); asking for the state the target is already in writes nothing. With pull on, for each routed project `run` does: push as usual (main export → target import → target `sync --cloud`), then download the project's cloud chunks into the target store (`sync --cloud --import --project P`, same token and server check), `export` it from the target store and `engram import` it into the main store. Counts appear in `run` (`pulled N new, M upd, K already present`), `status` and the JSON `pull` object.
 
 Guards: only routed projects, from their owner target only; a project enrolled in the main store's cloud is refused first (exit `3`, checked again right before the import) and never pulled; the main store is written only by `engram import` (sanitized environment, no token) and never created (a store without `engram.db` is refused by the enrollment check exactly as without pull-back: exit `3`, nothing imported); a pull failure marks the project failed and the next run retries; the bridge never deletes anything and rolls nothing back; a pull reported as failed after the import already ran (for example an unparseable import summary) may already have imported memories, which is safe because Engram's import is idempotent. On a new machine the project is *waiting* (not in the main store yet): `run` skips the main export and the target import (there is nothing to export), still runs the target `sync --cloud`, downloads the project from the cloud into the target store (`sync --cloud --import`) and pulls it, so it appears in the main store. If the same memory was edited on two machines, Engram keeps the newest `updated_at` (no merge).
 
@@ -207,7 +207,7 @@ engram-bridge run --dry-run     # preview, nothing is written
 engram-bridge run               # every target and project
 engram-bridge run --target personal
 engram-bridge run --project my-side-project
-# personal/my-side-project: 3 imported, 0 updated, 41 skipped
+# personal/my-side-project: 3 imported, 0 updated, 41 already present
 ```
 
 `--target` and `--project` may each be given once. A failure is printed on stderr (`client-a/billing-api: FAILED: …`, or `REFUSED:` for a safety refusal) and exits non-zero; one target's failure does not block the others, and failed projects are retried on the next run. When an import *updates* existing records, the bridge re-pushes the project in full (`remirror`) and retries that until it succeeds (`status` shows `[remirror pending]`).
@@ -263,7 +263,7 @@ From top to bottom: the status banner (`BRIDGE ONLINE`, or `BRIDGE DEGRADED` in 
 | `g` | refresh (also re-reads the Main cloud section) |
 | `q` / `Esc` | quit, go back, or cancel a prompt |
 
-**Pull targets.** A target with pull-back on shows `⇣ pull` next to its name (`pull` in ASCII), and a project's last-run text appends the pulled counts of its last run, for example `3 new, 1 upd, 9 skip, ⇣ 2 new, 1 upd` (`pulled 2 new, 1 upd` in ASCII). Display only: turn pull on or off with `engram-bridge target pull NAME on|off`.
+**Pull targets.** A target with pull-back on shows `⇣ pull` next to its name (`pull` in ASCII), and a project's last-run text appends the pulled counts of its last run, for example `3 new, 1 upd, 9 present, ⇣ 2 new, 1 upd, 5 present` (`pulled 2 new, 1 upd, 5 present` in ASCII). Display only: turn pull on or off with `engram-bridge target pull NAME on|off`.
 
 **Small terminals.** On 80x24 the header is one line, the stats sit on the Targets heading, the lists scroll (`n/m`) and the Main cloud section is one line. The full banner needs at least 39 rows by 77 columns.
 

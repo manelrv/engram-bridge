@@ -142,7 +142,6 @@ class UnroutedS173(KeepLocalBase):
         self.assertEqual(doc["unrouted"], ["gamma", "eps"])
 
     def test_an_uninitialized_store_has_no_unrouted(self):
-        import os
         os.remove(os.path.join(self.src, "engram.db"))
         rc, doc, _ = self.cli_json("source")
         self.assertEqual((rc, doc["unrouted"], doc["local_only"]), (0, [], 0))

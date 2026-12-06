@@ -56,7 +56,7 @@ class Panel(ModelBase):
         self.m.refresh()
         a, b = [r.text for r in self.m.rows() if r.kind == "project"]
         self.assertIn("ok", a)
-        self.assertIn("3 new, 0 upd, 1 skip", a)
+        self.assertIn("3 new, 0 upd, 1 present", a)
         self.assertIn("failed", b)
         self.assertIn("boom", b)
 
@@ -178,9 +178,9 @@ class Waiting(ModelBase):
         self.cli("run", "--target", "beta")
         self.m.refresh()
         a, b = [r.text for r in self.m.rows() if r.kind == "project"]
-        self.assertRegex(a, r"^  a  ok, 3 new, 0 upd, 1 skip  \d{4}-\S+$")
+        self.assertRegex(a, r"^  a  ok, 3 new, 0 upd, 1 present  \d{4}-\S+$")
         self.assertRegex(b, r"^  b  failed: engram import exited 1: boom  \d{4}-\S+$")
-        self.assertEqual(self.m.sync("alpha", "a"), (True, "alpha/a: ok (3 new, 0 upd, 1 skip)"))
+        self.assertEqual(self.m.sync("alpha", "a"), (True, "alpha/a: ok (3 new, 0 upd, 1 present)"))
         ok, msg = self.m.add_current("alpha")
         self.assertEqual((ok, msg), (True, "added cur to alpha"))
 
@@ -635,10 +635,10 @@ class Look(ModelBase):
         self.assertEqual(lines[0], "⇄ engram-bridge  SYNC: 1 FAILED  1 PENDING  /x/config.json")
         self.assertEqual(lines[1], "Targets  1 target • 4 projects • 2 ok • 1 failed • 1 pending")
         self.assertEqual(lines[2], "▸ alpha  https://a.example")
-        self.assertRegex(lines[3], r"^    ok-one +✓ ok +3 new, 1 upd, 9 skip +12-03 09:41$")
+        self.assertRegex(lines[3], r"^    ok-one +✓ ok +3 new, 1 upd, 9 present +12-03 09:41$")
         self.assertRegex(lines[4], r"^    broken +✗ failed +engram: cloud: context deadline exceeded +12-03 09:41$")
         self.assertNotIn("Exporting", lines[4])
-        self.assertRegex(lines[5], r"^    owing +✓ ok +! remirror pending +0 new, 2 upd, 0 skip +12-03 09:41$")
+        self.assertRegex(lines[5], r"^    owing +✓ ok +! remirror pending +0 new, 2 upd, 0 present +12-03 09:41$")
         self.assertRegex(lines[6], r"^    fresh +never run$")
         n = len(tui.wrap_help(100))
         self.assertEqual(lines[-n - 2], "─" * 99)
@@ -837,17 +837,18 @@ class Look(ModelBase):
         run = dict(self.PROJECTS[0]["last_run"], pull=self.PULLED)
         waiting = dict(self.WAITING["last_run"], pull=self.PULLED)
         m = self.pull_model([{"name": "ok-one", "last_run": run}, {"name": "young", "last_run": waiting}])
-        lines = self.frame(self.uni(), model=m).lines()
-        self.assertRegex(lines[3], r"^    ok-one  ✓ ok +3 new, 1 upd, 9 skip, ⇣ 2 new, 1 upd +12-03 09:41$")
-        self.assertRegex(lines[4], r"^    young +… waiting +no memories yet, ⇣ 2 new, 1 upd +12-03 09:41$")
+        lines = self.frame(self.uni(), rows=24, cols=100, model=m).lines()
+        self.assertRegex(lines[3], r"^    ok-one  ✓ ok +3 new, 1 upd, 9 present, ⇣ 2 new, 1 upd, 5 present +12-03 09:41$")
+        self.assertRegex(self.frame(self.uni(), model=m).lines()[3], r"…, ⇣ 2 new, 1 upd, 5 present +12-03 09:41$")  # narrow: the pulled tail survives first
+        self.assertRegex(lines[4], r"^    young +… waiting +no memories yet, ⇣ 2 new, 1 upd, 5 present +12-03 09:41$")
         ascii_look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
-        self.assertRegex(self.frame(ascii_look, model=m).lines()[3], r"3 new, 1 upd, 9 skip, pulled 2 new, 1 upd")
+        self.assertRegex(self.frame(ascii_look, rows=24, cols=100, model=m).lines()[3], r"3 new, 1 upd, 9 present, pulled 2 new, 1 upd, 5 present")
 
     def test_compact_pull_counts_visible_for_a_long_project_name(self):
         run = dict(self.PROJECTS[0]["last_run"], pull=self.PULLED)
         model = self.pull_model([{"name": "personal-research-notes", "last_run": run}])
         ascii_look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
-        for look, expected in ((self.uni(), "⇣ 2 new, 1 upd"), (ascii_look, "pulled 2 new, 1 upd")):
+        for look, expected in ((self.uni(), "⇣ 2 new, 1 upd, 5 present"), (ascii_look, "pulled 2 new, 1 upd, 5 present")):
             with self.subTest(expected=expected):
                 row = self.frame(look, rows=24, cols=80, model=model).lines()[3]
                 self.assertIn(expected, row)
@@ -857,15 +858,15 @@ class Look(ModelBase):
         model = self.pull_model([{"name": "customer-portal-infrastructure-terraform-live", "last_run": run}])
         look = tui.Look(tui.Theme(fake_curses(0, has_colors=False)), tui.ASCII)
         row = self.frame(look, rows=24, cols=80, model=model).lines()[3]
-        self.assertIn("pulled 2 new, 1 upd", row)
+        self.assertIn("pulled 2 new, 1 upd, 5 present", row)
         urow = self.frame(self.uni(), rows=24, cols=80, model=model).lines()[3]
-        self.assertIn("⇣ 2 new, 1 upd", urow)
+        self.assertIn("⇣ 2 new, 1 upd, 5 present", urow)
         for r in (row, urow):
             self.assertNotRegex(r, r"ok +,")  # no leading separator
             self.assertNotRegex(r, r"(\.\.\.|…),")  # no separator after a cut
 
     def test_a_last_run_without_pull_is_drawn_as_before(self):
-        self.assertRegex(self.frame(self.uni(), model=self.pull_model()).lines()[3], r"✓ ok +3 new, 1 upd, 9 skip +12-03")
+        self.assertRegex(self.frame(self.uni(), model=self.pull_model()).lines()[3], r"✓ ok +3 new, 1 upd, 9 present +12-03")
 
     def test_a_waiting_row_says_so_without_the_failure_glyph(self):
         look = self.uni(fake_curses(256))

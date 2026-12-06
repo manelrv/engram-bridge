@@ -179,16 +179,65 @@ test("exit codes 2 and 3 map to distinct messages; stderr never shown", async ()
   } finally { e.done(); }
 });
 
-test("engine missing: command notifies 'engram-bridge not installed'", async () => {
-  const saved = process.env.ENGRAM_BRIDGE_BIN;
-  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
-  try {
+const NOT_INSTALLED_TEXT = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install git+https://github.com/manelrv/engram-bridge (or pipx install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
+const badBin = (p) => `ENGRAM_BRIDGE_BIN does not point to an executable file: ${p}. Unset it to use engram-bridge from PATH, or fix the path.`;
+
+// Run `fn` with ENGRAM_BRIDGE_BIN = value (undefined = unset) and an empty PATH, so nothing resolves.
+async function withBin(value, fn) {
+  const saved = { bin: process.env.ENGRAM_BRIDGE_BIN, path: process.env.PATH };
+  const empty = mkdtempSync(join(tmpdir(), "engram-route-path-"));
+  if (value === undefined) delete process.env.ENGRAM_BRIDGE_BIN; else process.env.ENGRAM_BRIDGE_BIN = value;
+  process.env.PATH = empty;
+  try { await fn(); } finally {
+    if (saved.bin === undefined) delete process.env.ENGRAM_BRIDGE_BIN; else process.env.ENGRAM_BRIDGE_BIN = saved.bin;
+    process.env.PATH = saved.path;
+    rmSync(empty, { recursive: true });
+  }
+}
+
+test("engine missing, ENGRAM_BRIDGE_BIN set to a missing file: names the variable and the path", async () => {
+  await withBin("/nonexistent/engram-bridge", async () => {
     const { cmd, notes, ctx } = load();
     await cmd.handler("", ctx());
-    assert.equal(notes.length, 1);
-    assert.equal(notes[0].l, "error");
-    assert.match(notes[0].m, /engram-bridge not installed/);
-  } finally { if (saved === undefined) delete process.env.ENGRAM_BRIDGE_BIN; else process.env.ENGRAM_BRIDGE_BIN = saved; }
+    assert.deepEqual(notes, [{ l: "error", m: badBin("/nonexistent/engram-bridge") }]);
+  });
+});
+
+test("ENGRAM_BRIDGE_BIN pointing to a non-executable file or a directory is reported as missing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "engram-route-nx-"));
+  const plain = join(dir, "plain");
+  writeFileSync(plain, "x");
+  chmodSync(plain, 0o644);
+  try {
+    for (const p of [plain, dir]) {
+      await withBin(p, async () => {
+        const { cmd, notes, ctx } = load();
+        await cmd.handler("", ctx());
+        assert.deepEqual(notes, [{ l: "error", m: badBin(p) }]);
+      });
+    }
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test("ENGRAM_BRIDGE_BIN path is cleaned and bounded in the notice", async () => {
+  const p = `/nonexistent/${"a".repeat(400)}\nb`;
+  await withBin(p, async () => {
+    const { cmd, notes, ctx } = load();
+    await cmd.handler("", ctx());
+    const shown = notes[0].m.slice("ENGRAM_BRIDGE_BIN does not point to an executable file: ".length, -" Unset it to use engram-bridge from PATH, or fix the path.".length - 1);
+    assert.equal(shown, p.replace(/\n/g, " ").slice(0, 300));
+    assert.ok(!notes[0].m.includes("\n"));
+  });
+});
+
+test("engine missing, ENGRAM_BRIDGE_BIN unset or empty: the generic not-installed text", async () => {
+  for (const v of [undefined, ""]) {
+    await withBin(v, async () => {
+      const { cmd, notes, ctx } = load();
+      await cmd.handler("", ctx());
+      assert.deepEqual(notes, [{ l: "error", m: NOT_INSTALLED_TEXT }]);
+    });
+  }
 });
 
 test("flags must belong to the subcommand and cannot be repeated", async () => {
@@ -592,7 +641,7 @@ test("plain status of a failed last run with an error is byte-identical to the b
     await cmd.handler("--project alpha", ctx("/x/gamma"));
     const rows = [
       "TARGET    PROJECT  LAST RUN",
-      "personal  * alpha  FAILED 2026-12-02T10:29:10+01:00 (0 new, 1 upd, 11 skip) pending-remirror",
+      "personal  * alpha  FAILED 2026-12-02T10:29:10+01:00 (0 new, 1 upd, 11 already present) pending-remirror",
       "personal  beta     never",
     ].join("\n");
     assert.deepEqual(notes.map((n) => n.m), [
@@ -676,7 +725,7 @@ test("add shows the engine's warning after the confirmation; without one the not
     await cmd.handler("sync --project alpha", ctx());
     assert.deepEqual(notes, [
       { l: "info", m: "Project 'gamma' now routes to 'client-b'. Run /engram-route sync to push now." },
-      { l: "info", m: "Sync ok\npersonal/alpha: ok (1 new, 0 upd, 2 skip)" },
+      { l: "info", m: "Sync ok\npersonal/alpha: ok (1 new, 0 upd, 2 already present)" },
     ]);
   } finally { e2.done(); }
 });
@@ -694,6 +743,11 @@ test("session_start: unrouted alone triggers the notice with exact text (many)",
 test("session_start: unrouted singular for one project", async () => {
   const { notes } = await startup({ status: { stdout: withUnrouted(["solo"]) } });
   assert.equal(notes[0].m, `engram-route: 1 problem(s)\n1 project in no cloud: solo — ${UNROUTED_TAIL}${FOOTER}`);
+});
+
+test("session_start: exactly 3 unrouted names have no ellipsis", async () => {
+  const { notes } = await startup({ status: { stdout: withUnrouted(["a", "b", "c"]) } });
+  assert.equal(notes[0].m, `engram-route: 1 problem(s)\n3 projects in no cloud: a, b, c — ${UNROUTED_TAIL}${FOOTER}`);
 });
 
 test("session_start: more than 3 unrouted names are truncated with an ellipsis", async () => {
@@ -752,7 +806,7 @@ test("status marks a pull target and shows the pulled counts of last_run.pull", 
   try {
     const { cmd, notes, ctx } = load();
     await cmd.handler("", ctx());
-    assert.match(notes[0].m, /personal \[pull\]  \* alpha  ok 2026-12-02T10:29:10\+01:00 \(0 new, 1 upd, 11 skip\) \[pulled 2 new, 1 upd\]/);
+    assert.match(notes[0].m, /personal \[pull\]  \* alpha  ok 2026-12-02T10:29:10\+01:00 \(0 new, 1 upd, 11 already present\) \[pulled 2 new, 1 upd, 5 already present\]/);
     assert.match(notes[0].m, /personal \[pull\]  beta\s+never/);
     assert.equal(notes[0].l, "info");
   } finally { e.done(); }
@@ -789,7 +843,7 @@ test("sync result lines show pulled counts; waiting keeps its text plus the coun
   try {
     const { cmd, notes, ctx } = load();
     await cmd.handler("sync --all", ctx());
-    assert.deepEqual(notes, [{ l: "info", m: "Sync ok\npersonal/alpha: ok (3 new, 0 upd, 0 skip), pulled 2 new, 1 upd\npersonal/beta: waiting (no memories yet); pulled 5 new, 0 upd\npersonal/gamma: ok (0 new, 0 upd, 0 skip)" }]);
+    assert.deepEqual(notes, [{ l: "info", m: "Sync ok\npersonal/alpha: ok (3 new, 0 upd, 0 already present), pulled 2 new, 1 upd, 4 already present\npersonal/beta: waiting (no memories yet); pulled 5 new, 0 upd, 0 already present\npersonal/gamma: ok (0 new, 0 upd, 0 already present)" }]);
   } finally { e.done(); }
 });
 
@@ -800,7 +854,7 @@ test("ok:false with waiting:true is FAILED in status, sync and the session notic
   try {
     const { cmd, notes, ctx, handlers } = load();
     await cmd.handler("", ctx());
-    assert.match(notes[0].m, /personal  \* alpha  FAILED 2026-12-02T10:29:10\+01:00 \(0 new, 0 upd, 0 skip\)/);
+    assert.match(notes[0].m, /personal  \* alpha  FAILED 2026-12-02T10:29:10\+01:00 \(0 new, 0 upd, 0 already present\)/);
     assert.doesNotMatch(notes[0].m, /waiting/);
     await cmd.handler("sync", ctx());
     assert.deepEqual(notes[1], { l: "error", m: "Sync finished with failures\npersonal/alpha: FAILED — pull: boom" });

@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/). The JSON/CLI contract has its own version (`contract`), see [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
+## Unreleased
+
+### Changed
+
+- Human text calls Engram's "skipped stale" count `already present` (memories the destination already had in the same or a newer version): `run` prints `P/T: <i> imported, <u> updated, <s> already present` and `, pulled <i> new, <u> upd, <s> already present` (the pulled third count is now shown, also on the waiting line), `status` prints `[pulled <i> new, <u> upd, <s> already present]`, and the dashboard shows `<i> new, <u> upd, <s> present` and `⇣ <i> new, <u> upd, <s> present` (ASCII `pulled …`). JSON keys (`skipped`) and contract 1 are unchanged.
+
 ## 0.2.0 (2026-12-06)
 
 ### Added

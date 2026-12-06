@@ -1,5 +1,5 @@
 // /engram-route: manage engram-bridge routing from Gentle Shell (Pi). No model calls, no tokens.
-import { runEngine, PROJECT_RE, TARGET_RE, SUPPORTED_CONTRACT } from "./engine.js";
+import { runEngine, badBinPath, PROJECT_RE, TARGET_RE, SUPPORTED_CONTRACT } from "./engine.js";
 import { runTui } from "./tui.js";
 import { runSetup } from "./setup.js";
 
@@ -7,6 +7,8 @@ const QUERY_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 15 * 60_000;
 const USAGE = "Usage: /engram-route [--project P] | add <target> [--project P] | remove [--project P] | sync [--project P | --all] | tui | setup";
 const NOT_INSTALLED = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install git+https://github.com/manelrv/engram-bridge (or pipx install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
+// How many unrouted project names the session-start notice lists before an ellipsis.
+const UNROUTED_NAMES_SHOWN = 3;
 const SUBCOMMANDS = ["add", "remove", "sync", "tui", "setup"];
 
 let pending = Promise.resolve();
@@ -66,7 +68,10 @@ const queryOk = (json) => json != null && (json.ok === undefined || json.ok === 
 
 /** `secret`, when given, is removed from the engine's text before it is truncated. */
 function engineError(r, what, secret) {
-  if (r.missing) return NOT_INSTALLED;
+  if (r.missing) {
+    const bad = badBinPath();
+    return bad === null ? NOT_INSTALLED : `ENGRAM_BRIDGE_BIN does not point to an executable file: ${clean(bad)}. Unset it to use engram-bridge from PATH, or fix the path.`;
+  }
   if (r.timedOut) return `engram-bridge ${what} timed out.`;
   const raw = String(r.json?.error ?? "");
   const detail = clean(secret ? raw.split(secret).join("[redacted]") : raw);
@@ -102,11 +107,11 @@ const validLastRun = (lr) => lr === null || lr === undefined
 const lastLine = (s) => String(s).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
 // Optional `pull` counts (S15): three non-negative integers, else ignored whole (older engines, bad values).
 const pullCounts = (p) => p !== null && typeof p === "object" && ["imported", "updated", "skipped"].every((k) => Number.isInteger(p[k]) && p[k] >= 0)
-  ? `pulled ${p.imported} new, ${p.updated} upd` : "";
+  ? `pulled ${p.imported} new, ${p.updated} upd, ${p.skipped} already present` : "";
 // A failed result is never shown as waiting: `ok` decides first.
 const lastRunText = (lr, withError = false) => lr == null ? "never"
   : lr.ok === true && lr.waiting === true ? `waiting (no memories yet) ${clean(lr.time, 25)}${pullCounts(lr.pull) ? ` [${pullCounts(lr.pull)}]` : ""}`
-  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} skip)${pullCounts(lr.pull) ? ` [${pullCounts(lr.pull)}]` : ""}${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lastLine(lr.error), 300)}` : ""}`;
+  : `${lr.ok ? "ok" : "FAILED"} ${clean(lr.time, 25)} (${lr.imported ?? 0} new, ${lr.updated ?? 0} upd, ${lr.skipped ?? 0} already present)${pullCounts(lr.pull) ? ` [${pullCounts(lr.pull)}]` : ""}${lr.pending_remirror ? " pending-remirror" : ""}${withError && typeof lr.error === "string" && lr.error ? ` — ${clean(lastLine(lr.error), 300)}` : ""}`;
 
 function table(rows) {
   const w = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
@@ -168,7 +173,7 @@ async function sync(parsed, ctx) {
   if (r.code === 0 && r.json.ok !== true) return ctx.ui.notify("engram-bridge sync returned an unexpected result", "error");
   if (results.length === 0) return ctx.ui.notify("Nothing to sync (no routed projects matched).", r.code === 0 ? "info" : "error");
   const lines = results.map((x) => x.ok === true && x.waiting === true ? `${x.target}/${x.project}: waiting (no memories yet)${pullCounts(x.pull) ? `; ${pullCounts(x.pull)}` : ""}` : x.ok === true
-    ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} skip)${pullCounts(x.pull) ? `, ${pullCounts(x.pull)}` : ""}`
+    ? `${x.target}/${x.project}: ok (${x.imported ?? 0} new, ${x.updated ?? 0} upd, ${x.skipped ?? 0} already present)${pullCounts(x.pull) ? `, ${pullCounts(x.pull)}` : ""}`
     : `${x.target}/${x.project}: FAILED${x.pending_remirror ? " (remirror pending)" : ""} — ${clean(x.error) || "unknown error"}`);
   const prefix = r.code === 0 ? "Sync ok" : r.code === 3 ? "Sync refused (safety check)" : "Sync finished with failures";
   ctx.ui.notify(`${prefix}\n${lines.join("\n")}`, r.code === 0 ? "info" : "error");
@@ -247,7 +252,7 @@ async function startupCheck(ctx) {
   }
   const un = status.json?.unrouted;
   if (Array.isArray(un) && un.length > 0 && un.every((n) => typeof n === "string" && PROJECT_RE.test(n))) {
-    problems.push(`${un.length} project${un.length === 1 ? "" : "s"} in no cloud: ${un.slice(0, 3).join(", ")}${un.length > 3 ? ", …" : ""} — route with /engram-route add <target>, or keep local with 'engram-bridge keep-local <project>'`);
+    problems.push(`${un.length} project${un.length === 1 ? "" : "s"} in no cloud: ${un.slice(0, UNROUTED_NAMES_SHOWN).join(", ")}${un.length > UNROUTED_NAMES_SHOWN ? ", …" : ""} — route with /engram-route add <target>, or keep local with 'engram-bridge keep-local <project>'`);
   }
   for (const c of objects(doctor.json?.checks)) {
     if (c.status === "fail") problems.push(`doctor ${clean(c.id, 40)}${c.target ? ` [${clean(c.target, 40)}]` : ""}: ${clean(c.message, 120)}`);
