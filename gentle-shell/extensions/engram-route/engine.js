@@ -1,6 +1,7 @@
 // Thin wrapper around the engram-bridge CLI. Consumes only docs/CONTRACT.md:
 // argv (never a shell), --json on stdout, exit codes 0/1/2/3.
 import { execFile } from "node:child_process";
+import { accessSync, statSync, constants } from "node:fs";
 
 export const SUPPORTED_CONTRACT = 1;
 export const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -8,6 +9,19 @@ export const TARGET_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 export function engineBin() {
   return process.env.ENGRAM_BRIDGE_BIN || "engram-bridge";
+}
+
+/**
+ * The ENGRAM_BRIDGE_BIN value when it is set (non-empty) but is not an existing executable file, else null.
+ * Unset or empty means "use engram-bridge from PATH", which is not a configuration error.
+ */
+export function badBinPath() {
+  const p = process.env.ENGRAM_BRIDGE_BIN;
+  if (!p) return null;
+  try {
+    if (statSync(p).isFile()) { accessSync(p, constants.X_OK); return null; }
+  } catch { /* missing or not executable */ }
+  return p;
 }
 
 /**

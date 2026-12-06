@@ -345,7 +345,7 @@ test("tui engine missing: notice, no throw", async () => {
   try {
     const h = harness({ select: ["Remove a project"] });
     await h.cmd.handler("tui", h.ctx);
-    assert.ok(h.notes.some((n) => n.l === "error" && /not installed/.test(n.m)));
+    assert.ok(h.notes.some((n) => n.l === "error" && n.m === "ENGRAM_BRIDGE_BIN points to a missing file: /nonexistent/engram-bridge. Unset it to use engram-bridge from PATH, or fix the path."));
   } finally { e.done(); }
 });
 
@@ -569,15 +569,29 @@ test("setup without interactive UI: one short notice, engine never called", asyn
 
 test("setup with the engine missing shows the real install command and engram-bridge setup", async () => {
   const e = setupEnv();
-  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
+  const savedPath = process.env.PATH;
+  const empty = mkdtempSync(join(tmpdir(), "engram-route-path-"));
+  delete process.env.ENGRAM_BRIDGE_BIN;
+  process.env.PATH = empty;
   try {
     const h = harness({});
     await h.cmd.handler("setup", h.ctx);
     assert.equal(h.notes.length, 1);
+    assert.match(h.notes[0].m, /^engram-bridge not installed \(put it on PATH or set ENGRAM_BRIDGE_BIN\)\./);
     assert.match(h.notes[0].m, /uv tool install git\+https:\/\/github\.com\/manelrv\/engram-bridge/);
     assert.match(h.notes[0].m, /pipx/);
     assert.match(h.notes[0].m, /engram-bridge setup/);
     assert.doesNotMatch(h.notes[0].m, /uv tool install engram-bridge/);
+  } finally { process.env.PATH = savedPath; rmSync(empty, { recursive: true }); e.done(); }
+});
+
+test("setup with ENGRAM_BRIDGE_BIN pointing to a missing file names the variable and the path", async () => {
+  const e = setupEnv();
+  process.env.ENGRAM_BRIDGE_BIN = "/nonexistent/engram-bridge";
+  try {
+    const h = harness({});
+    await h.cmd.handler("setup", h.ctx);
+    assert.deepEqual(h.notes, [{ l: "error", m: "ENGRAM_BRIDGE_BIN points to a missing file: /nonexistent/engram-bridge. Unset it to use engram-bridge from PATH, or fix the path." }]);
   } finally { e.done(); }
 });
 
@@ -858,7 +872,7 @@ test("panel Status marks pull targets and shows pulled counts", async () => {
   try {
     const h = harness({ select: ["Status"] });
     await h.cmd.handler("tui", h.ctx);
-    assert.match(h.notes[0].m, /personal \[pull\]  alpha\s+ok 2026-12-02T10:29:10\+01:00 \(0 new, 1 upd, 11 skip\) \[pulled 2 new, 1 upd\]/);
+    assert.match(h.notes[0].m, /personal \[pull\]  alpha\s+ok 2026-12-02T10:29:10\+01:00 \(0 new, 1 upd, 11 already present\) \[pulled 2 new, 1 upd, 5 already present\]/);
     assert.match(h.notes[0].m, /personal \[pull\]  beta\s+never/);
   } finally { e.done(); }
 });
@@ -870,7 +884,7 @@ test("panel Status shows ok:false with waiting:true as FAILED with its cause", a
   try {
     const h = harness({ select: ["Status"] });
     await h.cmd.handler("tui", h.ctx);
-    assert.match(h.notes[0].m, /alpha\s+FAILED t \(0 new, 0 upd, 0 skip\) — pull: boom/);
+    assert.match(h.notes[0].m, /alpha\s+FAILED t \(0 new, 0 upd, 0 already present\) — pull: boom/);
     assert.doesNotMatch(h.notes[0].m, /waiting/);
   } finally { e.done(); }
 });
