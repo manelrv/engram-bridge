@@ -179,7 +179,7 @@ test("exit codes 2 and 3 map to distinct messages; stderr never shown", async ()
   } finally { e.done(); }
 });
 
-const NOT_INSTALLED_TEXT = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install git+https://github.com/manelrv/engram-bridge (or pipx install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
+const NOT_INSTALLED_TEXT = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install engram-bridge (or pipx install engram-bridge; latest from main: uv tool install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
 const badBin = (p) => `ENGRAM_BRIDGE_BIN does not point to an executable file: ${p}. Unset it to use engram-bridge from PATH, or fix the path.`;
 
 // Run `fn` with ENGRAM_BRIDGE_BIN = value (undefined = unset) and an empty PATH, so nothing resolves.

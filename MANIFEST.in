@@ -1,0 +1,7 @@
+prune .idea
+prune .atl
+prune .qodo
+prune odd
+prune build
+prune tests/e2e
+global-exclude __pycache__ *.py[cod] .DS_Store
