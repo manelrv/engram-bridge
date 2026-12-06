@@ -345,7 +345,7 @@ test("tui engine missing: notice, no throw", async () => {
   try {
     const h = harness({ select: ["Remove a project"] });
     await h.cmd.handler("tui", h.ctx);
-    assert.ok(h.notes.some((n) => n.l === "error" && n.m === "ENGRAM_BRIDGE_BIN points to a missing file: /nonexistent/engram-bridge. Unset it to use engram-bridge from PATH, or fix the path."));
+    assert.ok(h.notes.some((n) => n.l === "error" && n.m === "ENGRAM_BRIDGE_BIN does not point to an executable file: /nonexistent/engram-bridge. Unset it to use engram-bridge from PATH, or fix the path."));
   } finally { e.done(); }
 });
 
@@ -591,7 +591,7 @@ test("setup with ENGRAM_BRIDGE_BIN pointing to a missing file names the variable
   try {
     const h = harness({});
     await h.cmd.handler("setup", h.ctx);
-    assert.deepEqual(h.notes, [{ l: "error", m: "ENGRAM_BRIDGE_BIN points to a missing file: /nonexistent/engram-bridge. Unset it to use engram-bridge from PATH, or fix the path." }]);
+    assert.deepEqual(h.notes, [{ l: "error", m: "ENGRAM_BRIDGE_BIN does not point to an executable file: /nonexistent/engram-bridge. Unset it to use engram-bridge from PATH, or fix the path." }]);
   } finally { e.done(); }
 });
 

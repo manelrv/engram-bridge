@@ -180,7 +180,7 @@ test("exit codes 2 and 3 map to distinct messages; stderr never shown", async ()
 });
 
 const NOT_INSTALLED_TEXT = "engram-bridge not installed (put it on PATH or set ENGRAM_BRIDGE_BIN). Install: uv tool install git+https://github.com/manelrv/engram-bridge (or pipx install git+https://github.com/manelrv/engram-bridge), then run `engram-bridge setup`";
-const badBin = (p) => `ENGRAM_BRIDGE_BIN points to a missing file: ${p}. Unset it to use engram-bridge from PATH, or fix the path.`;
+const badBin = (p) => `ENGRAM_BRIDGE_BIN does not point to an executable file: ${p}. Unset it to use engram-bridge from PATH, or fix the path.`;
 
 // Run `fn` with ENGRAM_BRIDGE_BIN = value (undefined = unset) and an empty PATH, so nothing resolves.
 async function withBin(value, fn) {
@@ -224,7 +224,7 @@ test("ENGRAM_BRIDGE_BIN path is cleaned and bounded in the notice", async () => 
   await withBin(p, async () => {
     const { cmd, notes, ctx } = load();
     await cmd.handler("", ctx());
-    const shown = notes[0].m.slice("ENGRAM_BRIDGE_BIN points to a missing file: ".length, -" Unset it to use engram-bridge from PATH, or fix the path.".length - 1);
+    const shown = notes[0].m.slice("ENGRAM_BRIDGE_BIN does not point to an executable file: ".length, -" Unset it to use engram-bridge from PATH, or fix the path.".length - 1);
     assert.equal(shown, p.replace(/\n/g, " ").slice(0, 300));
     assert.ok(!notes[0].m.includes("\n"));
   });

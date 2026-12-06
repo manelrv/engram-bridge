@@ -70,7 +70,7 @@ const queryOk = (json) => json != null && (json.ok === undefined || json.ok === 
 function engineError(r, what, secret) {
   if (r.missing) {
     const bad = badBinPath();
-    return bad === null ? NOT_INSTALLED : `ENGRAM_BRIDGE_BIN points to a missing file: ${clean(bad)}. Unset it to use engram-bridge from PATH, or fix the path.`;
+    return bad === null ? NOT_INSTALLED : `ENGRAM_BRIDGE_BIN does not point to an executable file: ${clean(bad)}. Unset it to use engram-bridge from PATH, or fix the path.`;
   }
   if (r.timedOut) return `engram-bridge ${what} timed out.`;
   const raw = String(r.json?.error ?? "");
