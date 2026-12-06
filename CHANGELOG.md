@@ -2,7 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/). The JSON/CLI contract has its own version (`contract`), see [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
-## Unreleased
+## 0.2.1 (2026-12-06)
+
+### Fixed
+
+- Gentle Shell: when `ENGRAM_BRIDGE_BIN` is set but does not point to an executable file (for example a variable left over from an old shell), `/engram-route` says `ENGRAM_BRIDGE_BIN does not point to an executable file: <path>. Unset it to use engram-bridge from PATH, or fix the path.` instead of the generic not-installed text. Unset or empty: unchanged.
 
 ### Changed
 
