@@ -234,8 +234,8 @@ class PullRun(PullBase):
     def test_dry_run_line_and_no_calls(self):
         rc, out, err = self.cli("run", "--dry-run")
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out, "alpha/a: would export (source) -> import -> sync --cloud (target) -> export (target) -> "
-                              "import (main)\nbeta/b: would export (source) -> import -> sync --cloud (target)\n")
+        self.assertEqual(out, "alpha/a: would export (source) -> import -> sync --cloud (target) -> sync --cloud --import (target) -> "
+                              "export (target) -> import (main)\nbeta/b: would export (source) -> import -> sync --cloud (target)\n")
         self.assertEqual(self.log(), [])
         rc, doc, _ = self.cli_json("run", "--dry-run")
         self.assertNotIn("pull", doc["results"][0])

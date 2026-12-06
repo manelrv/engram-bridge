@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/). The JSON/CLI contract has its own version (`contract`), see [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
+## Unreleased
+
+### Changed
+
+- `run --dry-run` lines for pull targets now show the cloud download step: they end with ` -> sync --cloud --import (target) -> export (target) -> import (main)` instead of ` -> export (target) -> import (main)`. Non-pull lines are unchanged and dry-run still makes no Engram calls.
+
 ## 0.2.1 (2026-12-06)
 
 ### Fixed
