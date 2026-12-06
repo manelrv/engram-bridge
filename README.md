@@ -159,7 +159,7 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 - When the config is invalid, `doctor` still hides the token variable names it can read from the file.
 - Keychain / `secret-tool` lookups run without `ENGRAM_*` variables or other targets' token variables.
 - A target's token reaches only calls on that target's store. Never the source, never another target.
-- The source store is used only for `export`, enrollment status, `engram projects list` (the read-only `source` view, also read by `status` for the "in no cloud" warning) and project resolution. `keep-local` makes no `engram` call.
+- The source store is used only for `export`, enrollment status, `engram projects list` (the read-only `source` view, also read by `status` for the "in no cloud" warning) and project resolution (plus `engram import` when a target has pull-back on). `keep-local` makes no `engram` call.
 - Source and target stores must be different directories. Both canonical paths and existing directory identities are checked.
 - Immediately before every write (import, sync, remirror, enroll), the target store must report **exactly one** `Server:` line equal to the configured server. This check runs without the token. A refused target stops before its next write; other targets still run.
 - Exit code `3` means a safety check stopped that project before its next write; earlier steps of the run may already have happened.
@@ -173,9 +173,15 @@ These invariants are enforced in code and covered by tests (see [`SECURITY.md`](
 
 A project you route before Engram has saved anything for it is **waiting**, not failed: `add` notes it (`NAME has no memories in the main store yet; engram-bridge will copy it once it has some`), `run` reports `waiting: no memories yet` with exit code 0 (JSON: `"waiting": true`), and the terminal panel and `/engram-route` show it as waiting (`SYNC: OK n/m  k WAITING`). Only Engram's exact answer `engram: unknown project: NAME` counts; any other export error is still a failure.
 
+## Pull-back (opt-in, writes the main store)
+
+**Pull-back writes your main store.** It is off by default and opt-in per target (`target pull NAME on`, or `target add --pull`). When on, after the normal push `run` downloads the project's cloud chunks into the TARGET store (`sync --cloud --import --project P`; plain `sync --cloud` only pushes, it does not download), exports it from there and imports it into the MAIN store with Engram's own `engram import`: idempotent by sync id, last writer wins by `updated_at`, no merge. Turn it on with `engram-bridge target pull NAME on` (off: `target pull NAME off`; `target add NAME ... --pull` for a new target). `list` marks the target `[pull]`, `run` appends `, pulled N new, M upd`, and `status` appends `[pulled N new, M upd]`.
+
+Guards: only projects routed to that target are pulled, and only from their owner target; a project enrolled in the main store's cloud is refused first (exit 3) and checked again right before the import, so it can never be imported through the bridge; the main store is written only through `engram import` (sanitized environment, `ENGRAM_DATA_DIR` = main store, no token); the main store is never created (a store without `engram.db` is refused by the enrollment check exactly as without pull-back: exit 3, nothing imported); a pull failure marks that project failed (`error` starts with `pull: `) and the next run retries; the bridge never deletes anything and rolls nothing back; a pull reported as failed after the import already ran (for example an unparseable import summary) may already have imported memories, which is safe because Engram's import is idempotent. A project that is still waiting (not yet in the main store) still syncs from the cloud and is pulled, so a new machine gets it and the waiting state resolves itself.
+
 ## Limitations
 
-- **One direction only.** Main store → target cloud. The bridge never writes your main store, so memories another machine pushed to the target cloud are not brought back to this machine's agents. See [the same project on several machines](docs/guide.md#the-same-project-on-several-machines).
+- **One direction by default.** Main store → target cloud. Unless you turn on pull-back for a target (`engram-bridge target pull NAME on`, see [Pull-back](#pull-back-opt-in-writes-the-main-store)), the bridge never writes your main store, so memories another machine pushed to the target cloud are not brought back to this machine's agents. See [the same project on several machines](docs/guide.md#the-same-project-on-several-machines).
 - **Deletes are not propagated.** Hard-deleted observations and deleted prompts are not removed from the target. `remove` never deletes data either.
 - **Revision history is not propagated.** Only current records travel through export/import.
 - **Updates cost a full re-push.** When an import updates existing records, `remirror` re-pushes a full project chunk to the target cloud.

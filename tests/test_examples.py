@@ -19,6 +19,12 @@ class Examples(unittest.TestCase):
                 cfg = config.load(path)
                 self.assertTrue(cfg.targets)
 
+    def test_multimachine_guide_includes_explicit_download(self):
+        guide = (Path(__file__).resolve().parents[1] / "docs" / "guide.md").read_text()
+        recipe = guide.split("**The other machine has no main cloud of its own**", 1)[1]
+        recipe = recipe.split("**Both machines", 1)[0]
+        self.assertIn("engram sync --cloud --import --project PROJECT", recipe)
+
 
 if __name__ == "__main__":
     unittest.main()

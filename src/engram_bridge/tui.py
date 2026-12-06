@@ -63,9 +63,10 @@ BANDS = ("section", "title", "band_blue", "num", "num")  # pink, lavender, blue,
 UNICODE = {"cursor": "\u25b8 ", "ok": "\u2713", "fail": "\u2717", "warn": "!", "sep": " \u2022 ", "rule": "\u2500",
            "box": ("\u256d", "\u256e", "\u2570", "\u256f", "\u2502"), "more": "\u2026", "lock": "\u25c7",
            "dbox": ("\u2554", "\u2557", "\u255a", "\u255d", "\u2551", "\u2550"), "swap": "\u21c4", "dash": "\u2014",
-           "banner": BANNER}
+           "banner": BANNER, "pull": "\u21e3 pull", "pulled": "\u21e3"}
 ASCII = {"cursor": "> ", "ok": "+", "fail": "x", "warn": "!", "sep": " | ", "rule": "-", "box": ("+", "+", "+", "+", "|"),
-         "more": "...", "lock": "#", "dbox": ("+", "+", "+", "+", "|", "="), "swap": "<>", "dash": "-", "banner": ("BRIDGE",)}
+         "more": "...", "lock": "#", "dbox": ("+", "+", "+", "+", "|", "="), "swap": "<>", "dash": "-", "banner": ("BRIDGE",),
+         "pull": "pull", "pulled": "pulled"}
 SEP = " \u2022 "  # the separator wrap_help measures; ASCII mode draws " | " (same width)
 
 
@@ -185,6 +186,7 @@ class Row(NamedTuple):
     text: str
     server: str = ""
     run: dict | None = None
+    pull: bool = False  # the row's target brings its cloud memories into the main store
 
 
 def clean(text):
@@ -244,8 +246,9 @@ class Model:
             self.targets, self.error = [], err2
             return
         servers = {t["name"]: t["server"] for t in listing["targets"]}
-        self.targets = [{"name": t["name"], "server": servers.get(t["name"], ""), "projects": t["projects"]}
-                        for t in status]
+        pulls = {t["name"]: t.get("pull") is True for t in listing["targets"]}
+        self.targets = [{"name": t["name"], "server": servers.get(t["name"], ""), "pull": pulls.get(t["name"], False),
+                         "projects": t["projects"]} for t in status]
         self.error = None
 
     def refresh_main(self):
@@ -274,10 +277,12 @@ class Model:
     def rows(self):
         rows = []
         for t in self.targets:
-            rows.append(Row("target", t["name"], None, clean("%s  %s" % (t["name"], t["server"])), clean(t["server"])))
+            rows.append(Row("target", t["name"], None, clean("%s  %s" % (t["name"], t["server"])), clean(t["server"]),
+                            None, t.get("pull") is True))
             for p in t["projects"]:
                 rows.append(Row("project", t["name"], p["name"],
-                                clean("  %s  %s" % (p["name"], self.describe_run(p["last_run"]))), "", p["last_run"]))
+                                clean("  %s  %s" % (p["name"], self.describe_run(p["last_run"]))), "", p["last_run"],
+                                t.get("pull") is True))
         return rows
 
     def _result(self, rc, doc, err, done):
@@ -701,10 +706,20 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
     x = _seg(scr, y, 0, g["cursor"] if selected else "  ", th.attr(mark) if selected else 0)
     if row.kind == "target":
         x = _seg(scr, y, x, clean(row.target), th.attr(mark if selected else "section"))
+        if row.pull:
+            x = _seg(scr, y, x + 2, g["pull"], th.attr("ok"))
         _seg(scr, y, x, "  " + row.server, th.attr("muted"))
         return
-    x = _seg(scr, y, x + 2, clean(row.project).ljust(name_width), th.attr(mark if selected else "text"))
+    name = clean(row.project).ljust(name_width)
     run = row.run
+    pull = (run or {}).get("pull")
+    counts = "%s %d new, %d upd" % (g["pulled"], pull["imported"], pull["updated"]) \
+        if row.pull and run and run["ok"] and isinstance(pull, dict) else ""  # display only: the last pull's counts
+    if counts:  # the project name yields first: the pulled counts must stay visible whenever they fit
+        when = short_time(run["time"])
+        reserved = x + 2 + 2 + 10 + (22 if run["pending_remirror"] else 0) + 2 + len(counts) + 1 + len(when)
+        name = _fit(name.rstrip(), max(8, w - 1 - reserved), g["more"])
+    x = _seg(scr, y, x + 2, name, th.attr(mark if selected else "text"))
     if not run:
         _seg(scr, y, x + 2, "never run", th.attr("idle"))
         return
@@ -726,7 +741,15 @@ def _draw_row(scr, look, row, y, selected, name_width, focused=True):
         detail, role = "%d new, %d upd, %d skip" % (run["imported"], run["updated"], run["skipped"]), "muted"
     else:
         detail, role = clean(last_line(run["error"]) or "unknown error"), "fail"
-    _seg(scr, y, x, _fit(detail, end - x - 2, g["more"]), th.attr(role))
+    room = end - x - 2
+    if counts:
+        if len(detail) + 2 + len(counts) <= room:
+            detail += ", " + counts
+        elif room - 2 - len(counts) >= len(g["more"]) + 4:  # the detail is cut to make room, with its ellipsis
+            detail = _fit(detail, room - 2 - len(counts), g["more"]) + ", " + counts
+        elif len(counts) <= room:  # no room for a useful detail: the counts alone, without a separator
+            detail = counts
+    _seg(scr, y, x, _fit(detail, room, g["more"]), th.attr(role))
 
 
 class Stats(NamedTuple):

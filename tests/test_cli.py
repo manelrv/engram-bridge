@@ -287,8 +287,8 @@ class ListAddRemove(Base):
         rc, doc, _ = self.cli_json("list")
         self.assertEqual(rc, 0)
         self.assertEqual(doc, {"contract": 1, "targets": [
-            {"name": "alpha", "server": "https://a.example", "projects": ["a"]},
-            {"name": "beta", "server": "https://b.example", "projects": ["b"]}], "keep_local": []})
+            {"name": "alpha", "server": "https://a.example", "pull": False, "projects": ["a"]},
+            {"name": "beta", "server": "https://b.example", "pull": False, "projects": ["b"]}], "keep_local": []})
         _, out, _ = self.cli("list")
         self.assertEqual(out, "alpha (https://a.example): a\nbeta (https://b.example): b\nkept local: -\n")
 
